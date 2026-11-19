@@ -1,0 +1,11 @@
+# Profile-specific on purpose: a src/test/resources/application.yml would shadow
+# src/main/resources/application.yml instead of overriding it, silently dropping the main
+# configuration from every test. Tests activate this file with @ActiveProfiles("test"), so the
+# main properties still apply and only the keys below differ.
+
+spring:
+  sql:
+    init:
+      # Tests start from an empty database and create the rows they assert on, so the
+      # development seed data is not loaded.
+      mode: never

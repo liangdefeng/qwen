@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: data-model-api
+
+  # Blocking JDBC calls run on virtual threads rather than a fixed platform thread pool.
+  threads:
+    virtual:
+      enabled: true
+
+  # In-memory H2: the schema is rebuilt from the entities and re-seeded from data.sql on every
+  # start, so nothing survives a restart. For a persistent dev database use
+  # jdbc:h2:file:./data/datamodel; for a real server point this at PostgreSQL and add the driver.
+  datasource:
+    url: jdbc:h2:mem:datamodel;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    # data.sql runs after Hibernate has created the schema instead of before it.
+    defer-datasource-initialization: true
+    # Mapping happens inside service transactions, so the session does not need to stay open
+    # across view rendering.
+    open-in-view: false
+
+  # Browse the schema and data at http://localhost:8080/h2-console
+  # (JDBC URL: jdbc:h2:mem:datamodel, user: sa, empty password).
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
