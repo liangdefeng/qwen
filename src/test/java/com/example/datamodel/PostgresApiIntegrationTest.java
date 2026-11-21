@@ -20,6 +20,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -31,8 +36,14 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.example.datamodel.category.Category;
 import com.example.datamodel.category.CategoryRepository;
+import com.example.datamodel.permission.Permission;
+import com.example.datamodel.permission.PermissionRepository;
 import com.example.datamodel.product.Product;
 import com.example.datamodel.product.ProductRepository;
+import com.example.datamodel.role.Role;
+import com.example.datamodel.role.RoleRepository;
+import com.example.datamodel.user.User;
+import com.example.datamodel.user.UserRepository;
 import com.jayway.jsonpath.JsonPath;
 
 import jakarta.persistence.EntityManager;
@@ -50,6 +61,8 @@ import jakarta.persistence.EntityManager;
 @ActiveProfiles("test")
 @Testcontainers
 @Transactional
+@WithMockUser(username = "catalogue-tester",
+		authorities = { "category:read", "category:write", "product:read", "product:write", "user:read" })
 @EnabledIf(value = "isContainerRuntimeAvailable", disabledReason = "no container runtime reachable")
 class PostgresApiIntegrationTest {
 
@@ -69,6 +82,21 @@ class PostgresApiIntegrationTest {
 
 	@Autowired
 	private ProductRepository products;
+
+	@Autowired
+	private PermissionRepository permissions;
+
+	@Autowired
+	private RoleRepository roles;
+
+	@Autowired
+	private UserRepository users;
+
+	@Autowired
+	private PasswordEncoder passwordEncoder;
+
+	@Autowired
+	private UserDetailsService userDetailsService;
 
 	@Autowired
 	private EntityManager entityManager;
@@ -161,6 +189,36 @@ class PostgresApiIntegrationTest {
 			.andExpect(jsonPath("$.page.number").value(0))
 			.andExpect(jsonPath("$.page.totalElements").value(2))
 			.andExpect(jsonPath("$.page.totalPages").value(2));
+	}
+
+	@Test
+	void shouldRoundTripTheUserToRoleToPermissionGraph_whenRunningOnPostgres() throws Exception {
+		Permission read = this.permissions.save(new Permission("product:read", null));
+		Role editor = new Role("CATALOGUE_EDITOR", null);
+		editor.getPermissions().add(read);
+		this.roles.save(editor);
+		User saved = new User("editor", this.passwordEncoder.encode("editor-password"), true);
+		saved.getRoles().add(editor);
+		this.users.save(saved);
+
+		// Drop everything from the persistence context so the reads below hit PostgreSQL, rather
+		// than answering from entities this test still holds.
+		this.entityManager.flush();
+		this.entityManager.clear();
+
+		// Both many-to-many join tables are generated DDL, not hand-written, so this is the check
+		// that they were generated correctly for PostgreSQL as well as for H2.
+		this.mockMvc.perform(get("/api/users/{id}", saved.getId()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.username").value("editor"))
+			.andExpect(jsonPath("$.enabled").value(true))
+			.andExpect(jsonPath("$.roles[0]").value("CATALOGUE_EDITOR"));
+
+		// The authentication path uses a deeper entity graph (roles plus each role's permissions).
+		UserDetails details = this.userDetailsService.loadUserByUsername("editor");
+		assertThat(details.getAuthorities()).extracting(GrantedAuthority::getAuthority)
+			.containsExactly("ROLE_CATALOGUE_EDITOR", "product:read");
+		assertThat(this.passwordEncoder.matches("editor-password", details.getPassword())).isTrue();
 	}
 
 }

@@ -19,3 +19,57 @@ insert into products (sku, name, description, price, quantity_in_stock, category
     ('SW-0002', 'Database Server',       'Perpetual single-instance licence',             1299.00,   3, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     ('AC-0001', 'USB-C Cable 2m',        'Braided, 240W rated',                             19.99, 240, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     ('AC-0002', 'Laptop Stand',          'Aluminium, adjustable height',                    45.00,  60, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+-- Access control seed data.
+--
+-- Permission names are the authority strings SecurityConfig matches requests against; the two lists
+-- must stay in step. Join-table rows are selected by name rather than by numeric id, so this script
+-- does not depend on the order H2 happens to assign identities in and would run unchanged against
+-- PostgreSQL.
+
+insert into permissions (name, description) values
+    ('category:read',    'List and fetch categories'),
+    ('category:write',   'Create, update and delete categories'),
+    ('product:read',     'List and fetch products'),
+    ('product:write',    'Create, update and delete products'),
+    ('permission:read',  'List and fetch permissions'),
+    ('permission:write', 'Create, update and delete permissions'),
+    ('role:read',        'List and fetch roles'),
+    ('role:write',       'Create, update and delete roles'),
+    ('user:read',        'List and fetch users'),
+    ('user:write',       'Create, update and delete users');
+
+insert into roles (name, description) values
+    ('ADMIN',            'Unrestricted access, including user and role administration'),
+    ('CATALOGUE_EDITOR', 'Maintains the catalogue but cannot administer accounts'),
+    ('READER',           'Read-only access to the catalogue');
+
+insert into role_permissions (role_id, permission_id)
+    select r.id, p.id from roles r cross join permissions p where r.name = 'ADMIN';
+
+insert into role_permissions (role_id, permission_id)
+    select r.id, p.id from roles r join permissions p
+        on p.name in ('category:read', 'category:write', 'product:read', 'product:write')
+    where r.name = 'CATALOGUE_EDITOR';
+
+insert into role_permissions (role_id, permission_id)
+    select r.id, p.id from roles r join permissions p
+        on p.name in ('category:read', 'product:read')
+    where r.name = 'READER';
+
+-- password_hash holds BCrypt output. The plaintext for these development accounts is
+-- admin/admin-password, editor/editor-password and viewer/viewer-password. Rotate or delete them
+-- before this configuration reaches anywhere that matters.
+insert into users (username, password_hash, enabled, created_at, updated_at) values
+    ('admin',  '$2a$10$oBiBDkaC4Sh26Sw8GHuhgejeltQah5sE0dSF5MK2.xQfcHBPwMYxS', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('editor', '$2a$10$40lQGdkAkXpI2iHswIALE.OD56VhIBQCV6RpBybOB16I13xoirKB2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('viewer', '$2a$10$yzGkK3OzpUaCduamxU8wVeeiaXTdLktcdWtcVP7UsEV64g8vR1oAq', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+insert into user_roles (user_id, role_id)
+    select u.id, r.id from users u join roles r on r.name = 'ADMIN' where u.username = 'admin';
+
+insert into user_roles (user_id, role_id)
+    select u.id, r.id from users u join roles r on r.name = 'CATALOGUE_EDITOR' where u.username = 'editor';
+
+insert into user_roles (user_id, role_id)
+    select u.id, r.id from users u join roles r on r.name = 'READER' where u.username = 'viewer';

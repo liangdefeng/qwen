@@ -5,6 +5,10 @@ It ships with a small but complete example domain — `Category` (one) to `Produ
 demonstrates the full pattern end to end: entity, repository, service, DTO, controller, validation,
 error handling and tests. Replace those two entities with your own to build out the real model.
 
+Every endpoint is protected by **role-based access control**: a `User` ↔ `Role` ↔ `Permission`
+model, authenticated over HTTP Basic against BCrypt hashes in the database, and authorized per
+endpoint by the permission names a caller's roles grant. See [Access control](#access-control).
+
 ## Stack
 
 | Component        | Version            |
@@ -12,10 +16,12 @@ error handling and tests. Replace those two entities with your own to build out 
 | Java             | 25 (built with `--release 25`) |
 | Spring Boot      | 4.1.2              |
 | Spring Framework | 7.0.10             |
+| Spring Security  | 7.1.2              |
 | Spring Data JPA  | 4.1.2              |
 | Hibernate        | 7.4.13.Final       |
 | Jackson          | 3.1.7              |
 | H2               | 2.4.240            |
+| PostgreSQL (tests) | 18-alpine, via Testcontainers 2.0.5 |
 | Tomcat (embedded)| 10.1.60            |
 | JUnit Jupiter    | 6.0.3              |
 | Maven            | 3.10.0 (via wrapper) |
@@ -28,7 +34,7 @@ Maven on first use.
 ```bash
 ./mvnw spring-boot:run                                        # run the API
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local       # run with SQL logging
-./mvnw test                                                   # run the 58 tests
+./mvnw test                                                   # run the 158 tests
 ./mvnw test -Dtest=ProductApiTest                             # run a single test class
 ./mvnw clean package -DskipTests                              # build target/data-model-api-0.0.1-SNAPSHOT.jar
 ./mvnw clean verify                                           # full build with tests + 100% coverage gate
@@ -48,18 +54,40 @@ blocking JDBC workload here. Verified by the request threads being named `tomcat
 than Tomcat's platform-thread `http-nio-<port>-exec-N`.
 
 The database is in-memory H2: the schema is generated from the entity annotations on every start
-(`ddl-auto=create-drop`) and re-seeded from `src/main/resources/data.sql`, giving 3 categories and
-7 products to work with immediately. Nothing survives a restart. To keep data between runs, point
-`spring.datasource.url` at `jdbc:h2:file:./data/datamodel`; for a real database, change that URL and
-add the matching driver dependency.
+(`ddl-auto=create-drop`) and re-seeded from `src/main/resources/data.sql`, giving 3 categories,
+7 products, 10 permissions, 3 roles and 3 users to work with immediately. Nothing survives a
+restart. To keep data between runs, point `spring.datasource.url` at `jdbc:h2:file:./data/datamodel`;
+for a real database, change that URL and add the matching driver dependency.
+
+### Development accounts
+
+`data.sql` seeds three accounts so the API is usable straight after startup. **Rotate or delete them
+before this configuration reaches anywhere that matters** — the hashes are committed, and so is the
+plaintext they correspond to.
+
+| Username | Password           | Role               | Can do |
+| -------- | ------------------ | ------------------ | ------ |
+| `admin`  | `admin-password`   | `ADMIN`            | everything, including user and role administration |
+| `editor` | `editor-password`  | `CATALOGUE_EDITOR` | read and write categories and products |
+| `viewer` | `viewer-password`  | `READER`           | read categories and products only |
+
+```bash
+curl -s -u viewer:viewer-password http://localhost:8081/api/products   # 200
+curl -s -u viewer:viewer-password -X POST http://localhost:8081/api/products \
+     -H 'Content-Type: application/json' -d '{...}'                    # 403
+```
 
 The H2 web console is enabled at `/h2-console` (JDBC URL `jdbc:h2:mem:datamodel`, user `sa`, empty
-password).
+password). It is explicitly `permitAll` in `SecurityConfig`, because Boot 4.1.2 registers no
+`SecurityFilterChain` of its own for the console; that exemption, plus disabled CSRF and
+`frameOptions(SAME_ORIGIN)`, is what keeps it working. Close it off before deploying.
 
 ## Data model
 
 ```
-Category 1 ────< N Product
+Catalogue:     Category 1 ────< N Product
+
+Access control:  User N >────< N Role N >────< N Permission
 ```
 
 **`categories`**
@@ -88,6 +116,41 @@ The relationship is mapped on the owning side only (`Product.category`, `@ManyTo
 `Category` deliberately holds no collection of products, which keeps the `category` and `product`
 packages free of a dependency cycle.
 
+### Access-control tables
+
+**`users`**
+
+| Column          | Type           | Constraints                       |
+| --------------- | -------------- | --------------------------------- |
+| `id`            | `BIGINT`       | PK, identity                      |
+| `username`      | `VARCHAR(100)` | not null, unique                  |
+| `password_hash` | `VARCHAR(100)` | not null — BCrypt output, never plaintext |
+| `enabled`       | `BOOLEAN`      | not null                          |
+| `created_at`    | `TIMESTAMP`    | not null, set on insert           |
+| `updated_at`    | `TIMESTAMP`    | not null, set on insert and update |
+
+**`roles`**
+
+| Column        | Type          | Constraints            |
+| ------------- | ------------- | ---------------------- |
+| `id`          | `BIGINT`      | PK, identity           |
+| `name`        | `VARCHAR(50)` | not null, unique       |
+| `description` | `VARCHAR(500)`|                        |
+
+**`permissions`**
+
+| Column        | Type            | Constraints            |
+| ------------- | --------------- | ---------------------- |
+| `id`          | `BIGINT`        | PK, identity           |
+| `name`        | `VARCHAR(100)`  | not null, unique — `resource:action` |
+| `description` | `VARCHAR(500)`  |                        |
+
+**`user_roles`** and **`role_permissions`** are the two join tables, each a pair of non-null foreign
+keys. Both `@ManyToMany` associations are mapped on one side only — `User.roles` and
+`Role.permissions` — and neither `Role` nor `Permission` holds an inverse collection, for the same
+reason `Category` holds no products: it keeps the package dependency graph acyclic
+(`user` → `role` → `permission`).
+
 ## API
 
 All responses are JSON. List endpoints return a Spring Data `PagedModel`:
@@ -97,6 +160,43 @@ All responses are JSON. List endpoints return a Spring Data `PagedModel`:
 ```
 
 Paging and sorting use the standard query parameters: `page` (0-based), `size`, `sort=property,asc|desc`.
+
+### Authentication and authorization
+
+Every `/api/**` endpoint requires authentication. The scheme is **stateless HTTP Basic**: send
+`Authorization: Basic base64(username:password)` on each request. There is no session, no cookie and
+no CSRF token — `SecurityConfig` sets `SessionCreationPolicy.STATELESS` and disables CSRF, which is
+safe precisely because nothing is stored between requests.
+
+Credentials are checked against the `users` table by `DatabaseUserDetailsService`, which compares
+the supplied password to the stored **BCrypt** hash. A disabled account is rejected before its
+password is even compared.
+
+Once authenticated, a caller's authorities are the union of everything their roles grant: each
+permission name as-is (`product:write`) and each role name with a `ROLE_` prefix (`ROLE_ADMIN`).
+Duplicate permissions collapse. `SecurityConfig` then requires a specific permission per endpoint:
+
+| Request | Required permission |
+| ------- | ------------------- |
+| `GET /api/categories`, `GET /api/categories/{id}` | `category:read` |
+| any other `/api/categories/**` | `category:write` |
+| `GET /api/products`, `GET /api/products/{id}` | `product:read` |
+| any other `/api/products/**` | `product:write` |
+| `GET /api/permissions`, `GET /api/permissions/{id}` | `permission:read` |
+| any other `/api/permissions/**` | `permission:write` |
+| `GET /api/roles`, `GET /api/roles/{id}` | `role:read` |
+| any other `/api/roles/**` | `role:write` |
+| `GET /api/users`, `GET /api/users/{id}` | `user:read` |
+| any other `/api/users/**` | `user:write` |
+| `/h2-console/**` | none (`permitAll`) |
+| anything else | authenticated |
+
+The `GET` rule is declared before the catch-all `/**` rule for each resource, and Spring Security
+applies the first match — that ordering is what separates reads from writes.
+
+Failures return **401** (missing or bad credentials, with a `WWW-Authenticate: Basic` challenge) or
+**403** (authenticated but lacking the permission). Note these two come from the security filter
+chain with an empty body, not from `ApiExceptionHandler` — see [Notes](#notes).
 
 ### Categories
 
@@ -118,6 +218,36 @@ Paging and sorting use the standard query parameters: `page` (0-based), `size`, 
 | PUT    | `/api/products/{id}`| 200     | can move the product to another category |
 | DELETE | `/api/products/{id}`| 204     | |
 
+### Users
+
+| Method | Path             | Success | Notes |
+| ------ | ---------------- | ------- | ----- |
+| GET    | `/api/users`     | 200     | paged, sorted by `username` by default |
+| GET    | `/api/users/{id}`| 200     | |
+| POST   | `/api/users`     | 201     | `password` required; stored as a BCrypt hash |
+| PUT    | `/api/users/{id}`| 200     | full replacement; omit `password` to keep the existing hash |
+| DELETE | `/api/users/{id}`| 204     | |
+
+### Roles
+
+| Method | Path             | Success | Notes |
+| ------ | ---------------- | ------- | ----- |
+| GET    | `/api/roles`     | 200     | paged, sorted by `name` by default |
+| GET    | `/api/roles/{id}`| 200     | |
+| POST   | `/api/roles`     | 201     | `permissionIds` required (may be empty) |
+| PUT    | `/api/roles/{id}`| 200     | replaces the whole permission set |
+| DELETE | `/api/roles/{id}`| 204     | 409 if users still hold the role |
+
+### Permissions
+
+| Method | Path                  | Success | Notes |
+| ------ | --------------------- | ------- | ----- |
+| GET    | `/api/permissions`    | 200     | paged, sorted by `name` by default |
+| GET    | `/api/permissions/{id}`| 200    | |
+| POST   | `/api/permissions`    | 201     | |
+| PUT    | `/api/permissions/{id}`| 200    | |
+| DELETE | `/api/permissions/{id}`| 204    | 409 if roles still grant it |
+
 Request bodies:
 
 ```json
@@ -127,7 +257,24 @@ Request bodies:
 // POST/PUT /api/products
 { "sku": "HW-0001", "name": "Mechanical Keyboard", "description": "Tenkeyless",
   "price": 89.99, "quantityInStock": 42, "categoryId": 1 }
+
+// POST /api/permissions
+{ "name": "product:read", "description": "Read products" }
+
+// POST /api/roles
+{ "name": "CATALOGUE_EDITOR", "description": "Maintains the catalogue",
+  "permissionIds": [1, 2, 3, 4] }
+
+// POST /api/users  (password required)
+{ "username": "editor", "password": "editor-password", "enabled": true, "roleIds": [2] }
+
+// PUT /api/users/{id}  (password omitted = keep the existing hash)
+{ "username": "editor", "enabled": false, "roleIds": [2] }
 ```
+
+Passwords must be 8–72 characters. The upper bound is BCrypt's own: it silently ignores everything
+past the first 72 bytes, so the limit is enforced at the boundary rather than quietly truncating.
+The plaintext is hashed in `UserService` and never stored, logged or returned.
 
 Product responses flatten the category to `categoryId` and `categoryName` so clients need no second
 round trip:
@@ -138,32 +285,56 @@ round trip:
   "createdAt": "2026-11-14T15:15:11.127829Z", "updatedAt": "2026-11-14T15:15:11.127829Z" }
 ```
 
+User and role responses flatten their associations to names, and a user response has no password
+field at all:
+
+```json
+{ "id": 2, "username": "editor", "enabled": true, "roles": ["CATALOGUE_EDITOR"],
+  "createdAt": "2026-11-21T13:16:52.984927Z", "updatedAt": "2026-11-21T13:16:52.984927Z" }
+
+{ "id": 2, "name": "CATALOGUE_EDITOR", "description": "Maintains the catalogue",
+  "permissions": ["category:read", "category:write", "product:read", "product:write"] }
+```
+
 ### Quick tour
 
 ```bash
 B=http://localhost:8081
+A='-u admin:admin-password'        # ADMIN
+V='-u viewer:viewer-password'      # READER
 
-curl -s "$B/api/categories"
-curl -s "$B/api/products?categoryId=1&size=5"
-curl -s -X POST "$B/api/categories" -H 'Content-Type: application/json' \
-     -d '{"name":"Furniture","description":"Desks and chairs"}'
-curl -s -X DELETE "$B/api/categories/1"        # 409 while products reference it
+curl -s "$B/api/categories"                                  # 401 — no credentials
+curl -s $V "$B/api/products?categoryId=1&size=5"             # 200
+curl -s $V -X POST "$B/api/categories" \
+     -H 'Content-Type: application/json' \
+     -d '{"name":"Furniture","description":"Desks"}'         # 403 — no category:write
+curl -s $A -X POST "$B/api/categories" \
+     -H 'Content-Type: application/json' \
+     -d '{"name":"Furniture","description":"Desks"}'         # 201
+curl -s $A -X DELETE "$B/api/categories/1"                   # 409 while products reference it
+curl -s $A "$B/api/users"                                    # 200, admin-only
 ```
 
 ### Errors
 
-Every error is an RFC 9457 problem document, produced by `ApiExceptionHandler`:
+Every error the application raises is an RFC 9457 problem document, produced by `ApiExceptionHandler`:
 
 | Status | Cause |
 | ------ | ----- |
 | 400 | Bean Validation failure — the body adds an `errors` object keyed by field |
-| 404 | No row matches the id, or a referenced category does not exist |
-| 409 | Duplicate `Category.name` or `Product.sku`, or a delete that violates the foreign key |
+| 404 | No row matches the id, or a referenced category, permission or role does not exist |
+| 409 | Duplicate `Category.name`, `Product.sku`, `Permission.name`, `Role.name` or `User.username`, or a delete that violates a foreign key |
 
 ```json
 { "title": "Bad Request", "status": 400, "detail": "One or more request fields are invalid.",
   "instance": "/api/categories", "errors": { "name": "must not be blank" } }
 ```
+
+**401 and 403 are the exception.** They are produced by the security filter chain, which runs before
+the DispatcherServlet, so they never reach `ApiExceptionHandler` and carry an empty body (401 adds a
+`WWW-Authenticate: Basic` challenge). Making them problem documents too would mean a custom
+`AuthenticationEntryPoint` and `AccessDeniedHandler` — a deliberate follow-up rather than something
+this change silently half-does.
 
 ## Project layout
 
@@ -181,21 +352,43 @@ src/main/java/com/example/datamodel/
 │   ├── CategoryController.java
 │   ├── CategoryRequest.java   validated request record
 │   └── CategoryResponse.java  response record
-└── product/              # same six-part shape
+├── product/              # same six-part shape
+├── permission/           # same six-part shape
+├── role/                 # same six-part shape; owns role_permissions
+├── user/                 # same shape, split request DTOs (create requires a password)
+│   ├── User.java
+│   ├── UserRepository.java
+│   ├── UserService.java       BCrypt hashing happens here
+│   ├── UserController.java
+│   ├── UserCreateRequest.java
+│   ├── UserUpdateRequest.java
+│   └── UserResponse.java      no password field
+└── security/
+    ├── SecurityConfig.java             filter chain, URL → permission matrix, PasswordEncoder
+    ├── DatabaseUserDetailsService.java loads a user by username for authentication
+    └── SecurityUser.java               User ↔ Spring Security UserDetails adapter
 
 src/main/resources/
 ├── application.yml       # base configuration, runnable with no profile
 ├── application-local.yml # 'local' profile: SQL logging + DEBUG for this package
-└── data.sql              # development seed data
+└── data.sql              # development seed data, including the three accounts
 
 src/test/java/com/example/datamodel/
 ├── DataModelApiApplicationTests.java    2  context smoke test + main() bootstrap
-├── PostgresApiIntegrationTest.java      5  Testcontainers + PostgreSQL; auto-skipped with no runtime
+├── PostgresApiIntegrationTest.java      6  Testcontainers + PostgreSQL; auto-skipped with no runtime
 ├── category/CategoryServiceTest.java   11  Mockito unit tests, no Spring context
 ├── category/CategoryApiTest.java       11  MockMvc API tests
 ├── product/ProductServiceTest.java     14  Mockito unit tests, no Spring context
 ├── product/ProductApiTest.java         10  MockMvc API tests
-└── product/ProductRepositoryTest.java   5  @DataJpaTest slice tests
+├── product/ProductRepositoryTest.java   5  @DataJpaTest slice tests
+├── permission/PermissionServiceTest.java 11 Mockito unit tests
+├── permission/PermissionApiTest.java   12  MockMvc API tests
+├── role/RoleServiceTest.java           13  Mockito unit tests
+├── role/RoleApiTest.java               14  MockMvc API tests
+├── user/UserServiceTest.java           13  Mockito unit tests, incl. hashing delegation
+├── user/UserApiTest.java               18  MockMvc API tests, incl. hash-never-leaks
+├── user/UserRepositoryTest.java         6  @DataJpaTest: timestamps + @EntityGraph
+└── security/SecurityApiTest.java       12  401/403 matrix, HTTP Basic, authority derivation
 
 src/test/resources/
 └── application-test.yml  # 'test' profile: skips seed data
@@ -208,21 +401,35 @@ service layer — they are mapped to response records inside the transaction, wh
 
 ## Tests
 
-58 tests in four tiers:
+158 tests in four tiers:
 
-- **Service unit tests** (`CategoryServiceTest`, `ProductServiceTest`) — plain Mockito, no Spring
-  context, so they run in well under a second and pin down business rules: not-found and conflict
-  paths, the category lookup being skipped when `categoryId` is unchanged, and the flush that makes
-  a foreign-key violation surface as a 409. Named `shouldExpectedBehavior_whenCondition`.
-- **API tests** (`CategoryApiTest`, `ProductApiTest`) — `@SpringBootTest` + `@AutoConfigureMockMvc`
-  + `@Transactional`, asserting real HTTP status codes, `Location` headers, `PagedModel` JSON shape
-  and RFC 9457 error bodies.
-- **Repository slice test** (`ProductRepositoryTest`) — `@DataJpaTest` against an embedded database,
-  covering the derived queries, paging, and the `@PrePersist`/`@PreUpdate` timestamp callbacks.
+- **Service unit tests** (`CategoryServiceTest`, `ProductServiceTest`, `PermissionServiceTest`,
+  `RoleServiceTest`, `UserServiceTest`) — plain Mockito, no Spring context, so they run in well
+  under a second and pin down business rules: not-found and conflict paths, the category lookup
+  being skipped when `categoryId` is unchanged, the flush that makes a foreign-key violation surface
+  as a 409, that an unknown role or permission id leaves the entity untouched, that `UserService`
+  delegates hashing to `PasswordEncoder` rather than doing it itself, and that omitting a password on
+  update preserves the stored hash. Named `shouldExpectedBehavior_whenCondition`.
+- **API tests** (`CategoryApiTest`, `ProductApiTest`, `PermissionApiTest`, `RoleApiTest`,
+  `UserApiTest`) — `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`, asserting real
+  HTTP status codes, `Location` headers, `PagedModel` JSON shape and RFC 9457 error bodies. Each
+  carries a class-level `@WithMockUser` granting only the authorities it needs, so the security
+  filter chain stays **active** rather than being switched off. `UserApiTest` also asserts the
+  response contains no password field and no BCrypt hash.
+- **Repository slice tests** (`ProductRepositoryTest`, `UserRepositoryTest`) — `@DataJpaTest` against
+  an embedded database, covering the derived queries, paging, the `@PrePersist`/`@PreUpdate`
+  timestamp callbacks, and — via `Hibernate.isInitialized` — that the `@EntityGraph` declarations
+  really do load roles and permissions eagerly instead of fanning out into N+1.
+- **Security test** (`SecurityApiTest`) — the authentication and authorization matrix end to end
+  through the real filter chain: 401 for missing, unknown, wrong-password and disabled credentials;
+  403 for an authenticated caller without the permission; 200 with it; authority derivation and
+  de-duplication across two roles sharing a permission.
 - **Containerized integration test** (`PostgresApiIntegrationTest`) — runs the whole API against a
   real PostgreSQL started by Testcontainers (`@ServiceConnection`), proving the JPA mapping,
   identity generation and foreign-key behaviour hold on a production-class database rather than only
-  on H2. Guarded by `@EnabledIf`, so it is **skipped, not failed**, when no container runtime is
+  on H2. That includes the generated DDL for both many-to-many join tables: one test round-trips
+  `user → user_roles → role → role_permissions → permission` and then authenticates through it.
+  Guarded by `@EnabledIf`, so it is **skipped, not failed**, when no container runtime is
   reachable — the build stays green either way.
 
 Tests activate the `test` profile, which sets `spring.sql.init.mode=never` so each test starts from
@@ -245,14 +452,27 @@ method and class counters:
 ```
 
 The HTML report lands in `target/site/jacoco/index.html`. Current status: **100% on every counter,
-zero missed** (719 instructions, 16 branches, 157 lines, 76 methods, 14 classes). Nothing is
+zero missed** (2007 instructions, 52 branches, 422 lines, 181 methods, 33 classes). Nothing is
 excluded — including `DataModelApiApplication.main`, which
 `shouldBootstrapApplication_whenMainIsInvoked` exercises on an isolated in-memory database with no
 web server so it cannot disturb the other test contexts.
 
+Two JaCoCo behaviours make this gate easier to hold than it looks:
+
+- **Record accessors and generated `equals`/`hashCode`/`toString` are filtered out.** Only the
+  canonical constructor and methods you write yourself (such as a `from(entity)` factory) are
+  counted. Adding a DTO record is therefore cheap; adding an entity getter is not, because every
+  accessor on an `@Entity` class *is* counted and must be reached by a test.
+- **Lambdas are counted as separate synthetic methods.** A `() -> notFound(id)` supplier is only
+  covered if some test actually takes that branch, and a `stream().filter(x -> …)` predicate is only
+  covered if the stream has at least one element. This is why the resolution loops in `RoleService`
+  and `UserService` are plain `for` loops rather than streams: their branches are reachable and
+  testable without conjuring a non-empty stream.
+
 The gate does **not** depend on the container tier: the H2-backed tiers reach 100% on their own, so
-`./mvnw clean verify` passes identically with the PostgreSQL tests running (58 run, 0 skipped) and
-with them skipped for want of a runtime (53 run, 5 skipped). Verified both ways.
+`./mvnw clean verify` passes identically with the PostgreSQL tests running (158 run, 0 skipped) and
+with them skipped for want of a runtime (152 run, 6 skipped) — same counters either way. Verified
+both ways.
 
 ## Notes
 
@@ -260,8 +480,24 @@ with them skipped for want of a runtime (53 run, 5 skipped). Verified both ways.
   (and `groupId`/`artifactId` in `pom.xml`) before this becomes anything real.
 - The schema is generated from annotations, which is fine for development but not for production
   migrations. Add Flyway or Liquibase before deploying anywhere with data you care about.
-- Uniqueness of `Category.name` and `Product.sku` is enforced twice: checked in the service to
-  return a readable 409, and backed by a database unique constraint.
+- Uniqueness of `Category.name`, `Product.sku`, `Permission.name`, `Role.name` and `User.username`
+  is enforced twice: checked in the service to return a readable 409, and backed by a database
+  unique constraint.
+- **The permission names are written twice** — as string literals in `SecurityConfig` and as rows in
+  `data.sql`. Nothing ties them together, so renaming a permission in one place and not the other
+  silently locks everyone out of that endpoint. Extracting them into a shared constant or seeding
+  them from code is the obvious next step.
+- **Authentication is HTTP Basic only.** There is no session, no login endpoint, no logout, no
+  token issuance or refresh. That is deliberate: it needs no extra dependency and is trivial to test.
+  Swapping in JWT or form login means replacing the `httpBasic(...)` call in `SecurityConfig` and
+  nothing else in the model.
+- **`/h2-console/**` is `permitAll`.** Fine for a local dev database, not fine in any deployed
+  environment — remove the exemption (and ideally the `spring-boot-h2console` dependency) first.
+- **Nothing stops an administrator from deleting or disabling their own account**, or the last
+  remaining `ADMIN`. A real deployment needs a guard on that.
+- **`data.sql` is not covered by the test suite** — tests run with `spring.sql.init.mode=never`. The
+  seed script was verified by starting the application and exercising each account over HTTP, but a
+  future edit to it will not be caught by `./mvnw verify`.
 - **SQLite was tried and rejected.** Hibernate's community `SQLiteDialect` emits a table-level
   `primary key (id)` instead of SQLite's inline `INTEGER PRIMARY KEY` rowid alias, so identity
   columns never auto-generate: inserts land with `NULL` ids and Hibernate reads those rows back as
