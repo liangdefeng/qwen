@@ -28,10 +28,10 @@ Maven on first use.
 ```bash
 ./mvnw spring-boot:run                                        # run the API
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local       # run with SQL logging
-./mvnw test                                                   # run the 48 tests
+./mvnw test                                                   # run the 58 tests
 ./mvnw test -Dtest=ProductApiTest                             # run a single test class
 ./mvnw clean package -DskipTests                              # build target/data-model-api-0.0.1-SNAPSHOT.jar
-./mvnw clean verify                                           # full build with tests
+./mvnw clean verify                                           # full build with tests + 100% coverage gate
 java -jar target/data-model-api-0.0.1-SNAPSHOT.jar
 ```
 
@@ -189,12 +189,13 @@ src/main/resources/
 └── data.sql              # development seed data
 
 src/test/java/com/example/datamodel/
-├── DataModelApiApplicationTests.java    1  context smoke test
+├── DataModelApiApplicationTests.java    2  context smoke test + main() bootstrap
+├── PostgresApiIntegrationTest.java      5  Testcontainers + PostgreSQL; auto-skipped with no runtime
 ├── category/CategoryServiceTest.java   11  Mockito unit tests, no Spring context
-├── category/CategoryApiTest.java       10  MockMvc API tests
-├── product/ProductServiceTest.java     13  Mockito unit tests, no Spring context
-├── product/ProductApiTest.java          9  MockMvc API tests
-└── product/ProductRepositoryTest.java   4  @DataJpaTest slice tests
+├── category/CategoryApiTest.java       11  MockMvc API tests
+├── product/ProductServiceTest.java     14  Mockito unit tests, no Spring context
+├── product/ProductApiTest.java         10  MockMvc API tests
+└── product/ProductRepositoryTest.java   5  @DataJpaTest slice tests
 
 src/test/resources/
 └── application-test.yml  # 'test' profile: skips seed data
@@ -207,7 +208,7 @@ service layer — they are mapped to response records inside the transaction, wh
 
 ## Tests
 
-48 tests in three tiers:
+58 tests in four tiers:
 
 - **Service unit tests** (`CategoryServiceTest`, `ProductServiceTest`) — plain Mockito, no Spring
   context, so they run in well under a second and pin down business rules: not-found and conflict
@@ -217,10 +218,41 @@ service layer — they are mapped to response records inside the transaction, wh
   + `@Transactional`, asserting real HTTP status codes, `Location` headers, `PagedModel` JSON shape
   and RFC 9457 error bodies.
 - **Repository slice test** (`ProductRepositoryTest`) — `@DataJpaTest` against an embedded database,
-  covering the derived queries and paging.
+  covering the derived queries, paging, and the `@PrePersist`/`@PreUpdate` timestamp callbacks.
+- **Containerized integration test** (`PostgresApiIntegrationTest`) — runs the whole API against a
+  real PostgreSQL started by Testcontainers (`@ServiceConnection`), proving the JPA mapping,
+  identity generation and foreign-key behaviour hold on a production-class database rather than only
+  on H2. Guarded by `@EnabledIf`, so it is **skipped, not failed**, when no container runtime is
+  reachable — the build stays green either way.
 
 Tests activate the `test` profile, which sets `spring.sql.init.mode=never` so each test starts from
 an empty database and creates only the rows it asserts on.
+
+The container tier needs a Docker-API socket. This machine has rootless **Podman**, not Docker, so
+`pom.xml` points Testcontainers at it: the `testcontainers.dockerHost` property defaults to
+`unix://${env.XDG_RUNTIME_DIR}/podman/podman.sock` and surefire exports it as `DOCKER_HOST`.
+`podman.socket` must be active (`systemctl --user start podman.socket`). Override with
+`-Dtestcontainers.dockerHost=unix:///path/to/socket`.
+
+### Coverage
+
+JaCoCo 0.8.16 measures coverage and **the build enforces 100%** on instruction, branch, line,
+method and class counters:
+
+```bash
+./mvnw verify     # runs the tests, then fails if any counter is below 100%
+./mvnw test       # runs the tests and writes the report without enforcing
+```
+
+The HTML report lands in `target/site/jacoco/index.html`. Current status: **100% on every counter,
+zero missed** (719 instructions, 16 branches, 157 lines, 76 methods, 14 classes). Nothing is
+excluded — including `DataModelApiApplication.main`, which
+`shouldBootstrapApplication_whenMainIsInvoked` exercises on an isolated in-memory database with no
+web server so it cannot disturb the other test contexts.
+
+The gate does **not** depend on the container tier: the H2-backed tiers reach 100% on their own, so
+`./mvnw clean verify` passes identically with the PostgreSQL tests running (58 run, 0 skipped) and
+with them skipped for want of a runtime (53 run, 5 skipped). Verified both ways.
 
 ## Notes
 

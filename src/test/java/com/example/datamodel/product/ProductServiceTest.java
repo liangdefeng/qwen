@@ -184,6 +184,18 @@ class ProductServiceTest {
 	}
 
 	@Test
+	void shouldThrowNotFound_whenMovingProductToUnknownCategory() {
+		given(this.products.findById(10L))
+			.willReturn(Optional.of(product(10L, "HW-0001", category(1L, "Hardware"))));
+		given(this.products.existsBySkuAndIdNot("HW-0001", 10L)).willReturn(false);
+		given(this.categories.findById(99L)).willReturn(Optional.empty());
+
+		assertThatThrownBy(() -> this.service.update(10L, new ProductRequest("HW-0001", "Mechanical Keyboard",
+			"Tenkeyless", new BigDecimal("89.99"), 42, 99L))).isInstanceOf(NotFoundException.class)
+			.hasMessage("Category 99 not found");
+	}
+
+	@Test
 	void shouldDeleteProduct_whenItExists() {
 		given(this.products.existsById(10L)).willReturn(true);
 

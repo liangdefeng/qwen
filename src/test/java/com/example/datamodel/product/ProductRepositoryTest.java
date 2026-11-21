@@ -3,6 +3,7 @@ package com.example.datamodel.product;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,6 +73,22 @@ class ProductRepositoryTest {
 		Product found = this.products.findById(saved.getId()).orElseThrow();
 
 		assertThat(found.getCategory().getName()).isEqualTo("Hardware");
+	}
+
+	@Test
+	void refreshesUpdatedAtAndKeepsCreatedAt_whenProductIsModified() {
+		Category hardware = this.categories.save(new Category("Hardware", null));
+		Product saved = this.products
+			.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, hardware));
+		Instant createdAt = saved.getCreatedAt();
+		this.products.flush();
+
+		saved.setName("Mechanical Keyboard");
+		// The UPDATE flush is what fires @PreUpdate; without it the callback never runs.
+		this.products.flush();
+
+		assertThat(saved.getCreatedAt()).isEqualTo(createdAt);
+		assertThat(saved.getUpdatedAt()).isAfterOrEqualTo(createdAt);
 	}
 
 }

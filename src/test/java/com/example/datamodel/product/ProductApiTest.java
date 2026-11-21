@@ -154,6 +154,19 @@ class ProductApiTest {
 	}
 
 	@Test
+	void returnsProductWithFlattenedCategory_whenIdExists() throws Exception {
+		Product saved = this.products
+			.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));
+
+		this.mockMvc.perform(get("/api/products/{id}", saved.getId()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.id").value(saved.getId().intValue()))
+			.andExpect(jsonPath("$.sku").value("HW-0001"))
+			.andExpect(jsonPath("$.categoryId").value(this.hardware.getId().intValue()))
+			.andExpect(jsonPath("$.categoryName").value("Hardware"));
+	}
+
+	@Test
 	void deletesProductAndReturns204() throws Exception {
 		Product saved = this.products
 			.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));

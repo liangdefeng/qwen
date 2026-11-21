@@ -154,6 +154,17 @@ class CategoryApiTest {
 	}
 
 	@Test
+	void returnsCategory_whenIdExists() throws Exception {
+		Category saved = this.categories.save(new Category("Hardware", "Devices"));
+
+		this.mockMvc.perform(get("/api/categories/{id}", saved.getId()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.id").value(saved.getId().intValue()))
+			.andExpect(jsonPath("$.name").value("Hardware"))
+			.andExpect(jsonPath("$.description").value("Devices"));
+	}
+
+	@Test
 	void refusesToDeleteCategoryThatStillHasProducts() throws Exception {
 		Category saved = this.categories.save(new Category("Hardware", null));
 		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, saved));

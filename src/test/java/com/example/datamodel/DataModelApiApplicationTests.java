@@ -12,4 +12,14 @@ class DataModelApiApplicationTests {
 	void contextLoads() {
 	}
 
+	@Test
+	void shouldBootstrapApplication_whenMainIsInvoked() {
+		// Exercises the real entry point. No web server is started, and the run is pointed at its
+		// own in-memory database so that its create-drop cycle cannot wipe the schema other test
+		// contexts are using. The context is closed by the shutdown hook at JVM exit.
+		DataModelApiApplication.main(new String[] { "--spring.main.web-application-type=none",
+				"--spring.datasource.url=jdbc:h2:mem:bootstrap-probe;DB_CLOSE_DELAY=-1",
+				"--spring.sql.init.mode=never" });
+	}
+
 }
