@@ -20,6 +20,14 @@
 		     must be pointed at rootless Podman's Docker-compatible socket explicitly.
 		     Override with -Dtestcontainers.dockerHost=unix:///path/to/socket -->
 		<testcontainers.dockerHost>unix://${env.XDG_RUNTIME_DIR}/podman/podman.sock</testcontainers.dockerHost>
+		<!-- SonarQube. The token is deliberately NOT here: pass it on the command line
+		     (-Dsonar.token=...) or via the SONAR_TOKEN environment variable, never in the pom.
+		     Override the URL for a remote server with -Dsonar.host.url=https://sonar.example.com -->
+		<sonar.host.url>http://localhost:9000</sonar.host.url>
+		<sonar.projectKey>com.example:data-model-api</sonar.projectKey>
+		<sonar.java.source>25</sonar.java.source>
+		<!-- Without this the scanner reports 0% coverage: it does not find the JaCoCo report by itself. -->
+		<sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -169,6 +177,13 @@
 						</configuration>
 					</execution>
 				</executions>
+			</plugin>
+			<!-- Static analysis. Not bound to a phase, so ordinary builds are unaffected:
+			     run it explicitly with ./mvnw verify sonar:sonar -Dsonar.token=... -->
+			<plugin>
+				<groupId>org.sonarsource.scanner.maven</groupId>
+				<artifactId>sonar-maven-plugin</artifactId>
+				<version>5.9.0.7382</version>
 			</plugin>
 		</plugins>
 	</build>
