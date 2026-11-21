@@ -4,13 +4,11 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import com.example.datamodel.permission.Permission;
+import com.example.datamodel.persistence.AbstractEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
@@ -22,11 +20,7 @@ import jakarta.persistence.Table;
  */
 @Entity
 @Table(name = "roles")
-public class Role {
-
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	private Long id;
+public class Role extends AbstractEntity {
 
 	@Column(nullable = false, length = 50, unique = true)
 	private String name;
@@ -45,10 +39,6 @@ public class Role {
 	public Role(String name, String description) {
 		this.name = name;
 		this.description = description;
-	}
-
-	public Long getId() {
-		return this.id;
 	}
 
 	public String getName() {

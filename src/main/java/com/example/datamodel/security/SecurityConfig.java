@@ -31,8 +31,14 @@ public class SecurityConfig {
 	@Bean
 	public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 		http
-			// Credentials arrive on every request and nothing is stored between them, so there is
-			// no session and no cookie for CSRF to protect.
+			// SonarQube java:S4502 flags this and it is accepted deliberately, not overlooked.
+			// CSRF protection defends ambient authority — a session cookie a browser replays
+			// automatically on a forged cross-site request. This API sets no cookie and keeps no
+			// session: it is SessionCreationPolicy.STATELESS and every request carries its own
+			// HTTP Basic credentials, which an attacker's cross-site request cannot supply. There
+			// is therefore nothing for a CSRF token to protect, and adding one would only impose a
+			// handshake on every client. REVISIT THIS if cookie- or session-based authentication is
+			// ever introduced, because the reasoning above stops holding the moment it is.
 			.csrf(AbstractHttpConfigurer::disable)
 			.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			// The H2 console renders its UI inside a frame, which the default DENY policy blocks.

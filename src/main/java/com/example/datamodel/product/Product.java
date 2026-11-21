@@ -1,29 +1,20 @@
 package com.example.datamodel.product;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 
 import com.example.datamodel.category.Category;
+import com.example.datamodel.persistence.AbstractAuditedEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
 @Entity
 @Table(name = "products")
-public class Product {
-
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	private Long id;
+public class Product extends AbstractAuditedEntity {
 
 	@Column(nullable = false, length = 64, unique = true)
 	private String sku;
@@ -44,12 +35,6 @@ public class Product {
 	@JoinColumn(name = "category_id", nullable = false)
 	private Category category;
 
-	@Column(nullable = false, updatable = false)
-	private Instant createdAt;
-
-	@Column(nullable = false)
-	private Instant updatedAt;
-
 	protected Product() {
 	}
 
@@ -61,22 +46,6 @@ public class Product {
 		this.price = price;
 		this.quantityInStock = quantityInStock;
 		this.category = category;
-	}
-
-	@PrePersist
-	void onPrePersist() {
-		Instant now = Instant.now();
-		this.createdAt = now;
-		this.updatedAt = now;
-	}
-
-	@PreUpdate
-	void onPreUpdate() {
-		this.updatedAt = Instant.now();
-	}
-
-	public Long getId() {
-		return this.id;
 	}
 
 	public String getSku() {
@@ -125,14 +94,6 @@ public class Product {
 
 	public void setCategory(Category category) {
 		this.category = category;
-	}
-
-	public Instant getCreatedAt() {
-		return this.createdAt;
-	}
-
-	public Instant getUpdatedAt() {
-		return this.updatedAt;
 	}
 
 }

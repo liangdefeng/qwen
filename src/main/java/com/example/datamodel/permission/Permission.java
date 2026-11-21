@@ -1,10 +1,9 @@
 package com.example.datamodel.permission;
 
+import com.example.datamodel.persistence.AbstractEntity;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
@@ -13,11 +12,7 @@ import jakarta.persistence.Table;
  */
 @Entity
 @Table(name = "permissions")
-public class Permission {
-
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	private Long id;
+public class Permission extends AbstractEntity {
 
 	@Column(nullable = false, length = 100, unique = true)
 	private String name;
@@ -31,10 +26,6 @@ public class Permission {
 	public Permission(String name, String description) {
 		this.name = name;
 		this.description = description;
-	}
-
-	public Long getId() {
-		return this.id;
 	}
 
 	public String getName() {

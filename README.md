@@ -90,6 +90,12 @@ Catalogue:     Category 1 ────< N Product
 Access control:  User N >────< N Role N >────< N Permission
 ```
 
+Every entity extends `AbstractEntity`, which supplies the `id` column; `Product` and `User` extend
+`AbstractAuditedEntity`, which adds `created_at`/`updated_at` and the `@PrePersist`/`@PreUpdate`
+callbacks. Both live in `com.example.datamodel.persistence` and are `@MappedSuperclass`, so the
+generated schema is unchanged — the column names, types and constraints in the tables below were
+re-verified by dumping Hibernate's DDL script after the refactor.
+
 **`categories`**
 
 | Column      | Type         | Constraints            |
@@ -345,6 +351,9 @@ src/main/java/com/example/datamodel/
 │   ├── ApiExceptionHandler.java
 │   ├── ConflictException.java
 │   └── NotFoundException.java
+├── persistence/          # cross-cutting JPA concerns
+│   ├── AbstractEntity.java          @MappedSuperclass: id + identity generation
+│   └── AbstractAuditedEntity.java   @MappedSuperclass: createdAt/updatedAt + @PrePersist/@PreUpdate
 ├── category/             # one package per aggregate
 │   ├── Category.java         entity
 │   ├── CategoryRepository.java
@@ -452,7 +461,7 @@ method and class counters:
 ```
 
 The HTML report lands in `target/site/jacoco/index.html`. Current status: **100% on every counter,
-zero missed** (2007 instructions, 52 branches, 422 lines, 181 methods, 33 classes). Nothing is
+zero missed** (1982 instructions, 52 branches, 412 lines, 175 methods, 35 classes). Nothing is
 excluded — including `DataModelApiApplication.main`, which
 `shouldBootstrapApplication_whenMainIsInvoked` exercises on an isolated in-memory database with no
 web server so it cannot disturb the other test contexts.
@@ -473,6 +482,55 @@ The gate does **not** depend on the container tier: the H2-backed tiers reach 10
 `./mvnw clean verify` passes identically with the PostgreSQL tests running (158 run, 0 skipped) and
 with them skipped for want of a runtime (152 run, 6 skipped) — same counters either way. Verified
 both ways.
+
+### Static analysis (SonarQube)
+
+`sonar-maven-plugin` is wired into the build but **not bound to any phase**, so ordinary builds are
+unaffected. Run it explicitly against a SonarQube server:
+
+```bash
+./mvnw clean verify sonar:sonar -Dsonar.token=$SONAR_TOKEN
+```
+
+`verify` must come first — the scanner reads `target/site/jacoco/jacoco.xml` for coverage and reports
+0% without it. `sonar.host.url`, `sonar.projectKey`, `sonar.java.source` and the JaCoCo report path
+are properties in `pom.xml`; **the token is deliberately not**, so pass it on the command line or via
+the `SONAR_TOKEN` environment variable.
+
+Last run against SonarQube Community Build 26.11:
+
+| Metric | Result |
+| ------ | ------ |
+| Reliability / Security / Maintainability / Security-review ratings | **A / A / A / A** |
+| Bugs, vulnerabilities, code smells, security hotspots | **0 / 0 / 0 / 0** |
+| Coverage | 100.0% |
+| Duplicated lines | 2.7% (threshold 3%) |
+| Open issues | 0 |
+
+**One finding is Accepted rather than fixed: `java:S4502`** ("make sure disabling CSRF is safe
+here") on the `csrf(AbstractHttpConfigurer::disable)` call in `SecurityConfig`. CSRF defends ambient
+authority — a session cookie a browser replays automatically on a forged cross-site request. This API
+sets no cookie and keeps no session, and every request carries its own HTTP Basic credentials that a
+cross-site request cannot supply, so there is nothing for a token to protect. The justification is
+recorded as a comment above the call **and** on the SonarQube issue; revisit it if cookie- or
+session-based authentication is ever introduced.
+
+Two things were changed to reach this, both real improvements rather than metric-chasing:
+
+- `DataModelApiApplicationTests` had a test that called `main()` and asserted nothing (`java:S2699`).
+  It now asserts the bootstrap does not throw, and `contextLoads()` asserts the security filter chain
+  was actually assembled.
+- The five entities duplicated their `@Id` block and, for `Product` and `User`, an identical
+  `@PrePersist`/`@PreUpdate` timestamp pair. Those moved to `AbstractEntity` and
+  `AbstractAuditedEntity` in `com.example.datamodel.persistence`, cutting duplicated lines from 94 to
+  54 (4.7% → 2.7%) and the total instruction count from 2007 to 1982. The timestamp callback was the
+  one worth extracting on merit alone: both columns are `not null`, so an entity that half-copied it
+  would fail on insert rather than degrade quietly.
+
+> Note on the quality gate: SonarQube's default "Sonar way" gate scores **new code**, and on a
+> project's first analysis there is no baseline, so every `new_*` condition reads 0 and the gate
+> passes trivially. The table above is the *overall* codebase, which is the stricter reading — the
+> project would also pass a gate configured to score the whole codebase.
 
 ## Notes
 

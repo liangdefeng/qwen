@@ -49,6 +49,13 @@ com.example.datamodel.<thing>/
 `com.example.datamodel.api/` holds cross-cutting web concerns: `NotFoundException` (→ 404),
 `ConflictException` (→ 409) and `ApiExceptionHandler`, the centralized `@RestControllerAdvice`.
 
+`com.example.datamodel.persistence/` holds the cross-cutting JPA concerns, both `@MappedSuperclass`:
+`AbstractEntity` (the `@Id` + identity generation every entity shares) and `AbstractAuditedEntity`
+(extends it, adds `createdAt`/`updatedAt` and the `@PrePersist`/`@PreUpdate` callbacks; used by
+`Product` and `User`). The column mapping is identical to declaring them inline — verified by dumping
+Hibernate's DDL script. The timestamp pair was worth extracting on merit: both columns are `not null`,
+so an entity that half-copied the callback would fail on insert instead of degrading quietly.
+
 Five aggregates exist today — `category/` and `product/` (`Category` one → `Product` many), plus the
 access-control trio `user/`, `role/`, `permission/` (`User` N ↔ N `Role` N ↔ N `Permission`).
 `com.example.datamodel.security/` is **not** an aggregate: it holds `SecurityConfig`,
@@ -121,7 +128,7 @@ and CLASS at BUNDLE level. `./mvnw verify` prints `All coverage checks have been
 report lands in `target/site/jacoco/index.html`.
 
 - **There are no exclusions.** Instead of excluding the bootstrap class, `shouldBootstrapApplication_whenMainIsInvoked` calls `main` with `--spring.main.web-application-type=none` and its own `jdbc:h2:mem:bootstrap-probe` database. That isolation matters — a second context running `create-drop` against the shared `datamodel` database would wipe the schema other test contexts are using.
-- **Current status:** 2007/2007 instructions, 52/52 branches, 422/422 lines, 181/181 methods, 33/33 classes — zero missed.
+- **Current status:** 1982/1982 instructions, 52/52 branches, 412/412 lines, 175/175 methods, 35/35 classes — zero missed.
 - **Keep it at 100%:** new code ships with its test in the same change. `./mvnw verify` is the gate.
 - **JaCoCo filters record accessors and generated `equals`/`hashCode`/`toString`** — verified by reading `jacoco.xml`, where a DTO record shows only `<init>` and its `from(...)`. Adding a record is therefore cheap. **Entity accessors are *not* filtered:** every getter and setter on an `@Entity` counts and must be reached by a test, so do not add a setter nothing calls. Repository interfaces are not counted at all (no code, and Spring Data's implementation is a runtime proxy).
 - **Lambdas count as separate synthetic methods.** `() -> notFound(id)` is covered only if some test takes that branch; a `stream().filter(x -> …)` predicate is covered only if the stream is non-empty. This is exactly why `RoleService.resolvePermissions` and `UserService.resolveRoles` are plain `for` loops rather than streams — their branches are reachable without conjuring a non-empty stream.
@@ -166,6 +173,45 @@ postgres 9.6.12.
 - `data.sql` bypasses `@PrePersist`, so it must set `created_at`/`updated_at` explicitly; both columns are `not null`.
 - **`data.sql` is not covered by any test** — the `test` profile sets `spring.sql.init.mode=never`. A broken seed script passes `./mvnw clean verify` green. Verify it by actually starting the app and driving it with `curl`; the access-control seed was checked that way (all three accounts, plus the 401/403/201 matrix).
 - **Jackson serializes nulls by default**, so `jsonPath("$.description").doesNotExist()` fails on a null field — it is present with value `null`. Use a null matcher, or assert against the entity instead.
+
+## Static analysis (SonarQube)
+
+`sonar-maven-plugin` 5.9.0.7382 is declared in `pom.xml` but **bound to no phase**, so ordinary
+builds are unaffected. Run it explicitly:
+
+```bash
+./mvnw clean verify sonar:sonar -Dsonar.token=$SONAR_TOKEN
+```
+
+`verify` must come first — the scanner reads `target/site/jacoco/jacoco.xml` and reports 0% coverage
+without it. `sonar.host.url`, `sonar.projectKey`, `sonar.java.source` and that report path are pom
+properties; **the token is not**, so pass it on the command line or via `SONAR_TOKEN`. `.sonar/` is
+gitignored.
+
+A local server runs fine under Podman: `podman run -d --name sonarqube -p 9000:9000
+docker.io/library/sonarqube:community`. No separate database is needed (embedded H2 suffices), and
+`vm.max_map_count` here is already 1048576, well past the 262144 Elasticsearch wants — so no root
+sysctl change. First boot takes ~100s; then change the `admin`/`admin` password via
+`/api/users/change_password` and mint a token via `/api/user_tokens/generate`.
+
+Last scan (Community Build 26.11): reliability, security, maintainability and security-review
+ratings all **A**; 0 bugs, 0 vulnerabilities, 0 code smells, 0 hotspots; 100% coverage; **2.7%**
+duplication against a 3% threshold; 0 open issues.
+
+- **One finding is Accepted, not fixed:** `java:S4502` on `csrf(AbstractHttpConfigurer::disable)`.
+  CSRF defends ambient authority — a session cookie a browser replays automatically on a forged
+  cross-site request. This API is `STATELESS` with HTTP Basic and sets no cookie, so a cross-site
+  request carries nothing to forge. The justification is in a comment above the call **and** on the
+  SonarQube issue. Revisit it the moment cookie- or session-based auth is introduced.
+- **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first: it
+  breaks every non-browser client and all 158 tests.
+- **The default "Sonar way" gate scores *new code* only.** On a first analysis there is no baseline,
+  so every `new_*` condition reads 0 and the gate returns `OK` trivially — the badge proves nothing
+  on its own. Read the overall measures.
+- Duplication here was **entirely JPA entity boilerplate**, never the CRUD services that look
+  similar. Check `/api/measures/search` per file before refactoring: the controllers and services
+  that share a shape do not trip the 100-token CPD threshold, and inventing an abstraction for them
+  would be churn.
 
 ## Spring Boot 4 gotchas (verified here — do not assume Boot 3 knowledge applies)
 
