@@ -36,6 +36,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.example.datamodel.category.Category;
 import com.example.datamodel.category.CategoryRepository;
+import com.example.datamodel.group.Group;
+import com.example.datamodel.group.GroupRepository;
 import com.example.datamodel.permission.Permission;
 import com.example.datamodel.permission.PermissionRepository;
 import com.example.datamodel.product.Product;
@@ -61,8 +63,8 @@ import jakarta.persistence.EntityManager;
 @ActiveProfiles("test")
 @Testcontainers
 @Transactional
-@WithMockUser(username = "catalogue-tester",
-		authorities = { "category:read", "category:write", "product:read", "product:write", "user:read" })
+@WithMockUser(username = "catalogue-tester", authorities = { "category:read", "category:write", "product:read",
+		"product:write", "user:read", "group:read" })
 @EnabledIf(value = "isContainerRuntimeAvailable", disabledReason = "no container runtime reachable")
 class PostgresApiIntegrationTest {
 
@@ -91,6 +93,9 @@ class PostgresApiIntegrationTest {
 
 	@Autowired
 	private UserRepository users;
+
+	@Autowired
+	private GroupRepository groups;
 
 	@Autowired
 	private PasswordEncoder passwordEncoder;
@@ -192,7 +197,7 @@ class PostgresApiIntegrationTest {
 	}
 
 	@Test
-	void shouldRoundTripTheUserToRoleToPermissionGraph_whenRunningOnPostgres() throws Exception {
+	void shouldRoundTripTheAccessControlGraph_whenRunningOnPostgres() throws Exception {
 		Permission read = this.permissions.save(new Permission("product:read", null));
 		Role editor = new Role("CATALOGUE_EDITOR", null);
 		editor.getPermissions().add(read);
@@ -201,18 +206,38 @@ class PostgresApiIntegrationTest {
 		saved.getRoles().add(editor);
 		this.users.save(saved);
 
+		// The same role placed in two groups, so group_roles is exercised in both directions of the
+		// many-to-many: a group holding roles, and a role held by several groups.
+		Group team = new Group("CATALOGUE_TEAM", null);
+		team.getRoles().add(editor);
+		this.groups.save(team);
+		Group backup = new Group("CATALOGUE_BACKUP", null);
+		backup.getRoles().add(editor);
+		this.groups.save(backup);
+
 		// Drop everything from the persistence context so the reads below hit PostgreSQL, rather
 		// than answering from entities this test still holds.
 		this.entityManager.flush();
 		this.entityManager.clear();
 
-		// Both many-to-many join tables are generated DDL, not hand-written, so this is the check
-		// that they were generated correctly for PostgreSQL as well as for H2.
+		// All three many-to-many join tables are generated DDL, not hand-written, so this is the
+		// check that they were generated correctly for PostgreSQL as well as for H2.
 		this.mockMvc.perform(get("/api/users/{id}", saved.getId()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.username").value("editor"))
 			.andExpect(jsonPath("$.enabled").value(true))
 			.andExpect(jsonPath("$.roles[0]").value("CATALOGUE_EDITOR"));
+
+		this.mockMvc.perform(get("/api/groups/{id}", team.getId()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.name").value("CATALOGUE_TEAM"))
+			.andExpect(jsonPath("$.roles[0]").value("CATALOGUE_EDITOR"));
+
+		Long memberships = this.entityManager
+			.createQuery("select count(g) from Group g join g.roles r where r.id = :roleId", Long.class)
+			.setParameter("roleId", editor.getId())
+			.getSingleResult();
+		assertThat(memberships).isEqualTo(2L);
 
 		// The authentication path uses a deeper entity graph (roles plus each role's permissions).
 		UserDetails details = this.userDetailsService.loadUserByUsername("editor");

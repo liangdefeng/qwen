@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.example.datamodel.api.ConflictException;
 import com.example.datamodel.api.NotFoundException;
 import com.example.datamodel.role.Role;
-import com.example.datamodel.role.RoleRepository;
+import com.example.datamodel.role.RoleResolver;
 
 /**
  * Service-layer unit test: no Spring context, collaborators are mocks. The password encoder is a
@@ -48,7 +49,7 @@ class UserServiceTest {
 	private UserRepository users;
 
 	@Mock
-	private RoleRepository roles;
+	private RoleResolver roles;
 
 	@Mock
 	private PasswordEncoder passwordEncoder;
@@ -93,7 +94,7 @@ class UserServiceTest {
 	void shouldStoreTheHashAndNotThePlaintext_whenCreatingUser() {
 		given(this.users.existsByUsername("admin")).willReturn(false);
 		given(this.passwordEncoder.encode("admin-password")).willReturn("$2a$10$encoded");
-		given(this.roles.findAllById(List.of(1L))).willReturn(List.of(role(1L, "ADMIN")));
+		given(this.roles.resolve(List.of(1L))).willReturn(Set.of(role(1L, "ADMIN")));
 		given(this.users.save(any(User.class))).willAnswer(invocation -> {
 			User toSave = invocation.getArgument(0);
 			User saved = user(7L, toSave.getUsername(), toSave.getPasswordHash(), toSave.isEnabled());
@@ -129,7 +130,7 @@ class UserServiceTest {
 	void shouldThrowNotFound_whenCreatingUserWithAnUnknownRole() {
 		given(this.users.existsByUsername("admin")).willReturn(false);
 		given(this.passwordEncoder.encode("admin-password")).willReturn("$2a$10$encoded");
-		given(this.roles.findAllById(List.of(99L))).willReturn(List.of());
+		given(this.roles.resolve(List.of(99L))).willThrow(new NotFoundException("Role", 99L));
 
 		assertThatThrownBy(
 				() -> this.service.create(new UserCreateRequest("admin", "admin-password", true, List.of(99L))))
@@ -144,7 +145,7 @@ class UserServiceTest {
 		User existing = user(1L, "admin", "$2a$10$original", true);
 		given(this.users.findById(1L)).willReturn(Optional.of(existing));
 		given(this.users.existsByUsernameAndIdNot("admin", 1L)).willReturn(false);
-		given(this.roles.findAllById(List.of())).willReturn(List.of());
+		given(this.roles.resolve(List.of())).willReturn(Set.of());
 		given(this.passwordEncoder.encode("rotated-password")).willReturn("$2a$10$rotated");
 
 		this.service.update(1L, new UserUpdateRequest("admin", "rotated-password", true, List.of()));
@@ -157,7 +158,7 @@ class UserServiceTest {
 		User existing = user(1L, "admin", "$2a$10$original", true);
 		given(this.users.findById(1L)).willReturn(Optional.of(existing));
 		given(this.users.existsByUsernameAndIdNot("admin", 1L)).willReturn(false);
-		given(this.roles.findAllById(List.of())).willReturn(List.of());
+		given(this.roles.resolve(List.of())).willReturn(Set.of());
 
 		UserResponse response = this.service.update(1L, new UserUpdateRequest("admin", null, false, List.of()));
 
@@ -173,7 +174,7 @@ class UserServiceTest {
 		existing.getRoles().add(role(1L, "READER"));
 		given(this.users.findById(1L)).willReturn(Optional.of(existing));
 		given(this.users.existsByUsernameAndIdNot("editor", 1L)).willReturn(false);
-		given(this.roles.findAllById(List.of(2L))).willReturn(List.of(role(2L, "ADMIN")));
+		given(this.roles.resolve(List.of(2L))).willReturn(Set.of(role(2L, "ADMIN")));
 
 		UserResponse response = this.service.update(1L, new UserUpdateRequest("editor", null, true, List.of(2L)));
 

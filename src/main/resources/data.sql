@@ -34,6 +34,8 @@ insert into permissions (name, description) values
     ('product:write',    'Create, update and delete products'),
     ('permission:read',  'List and fetch permissions'),
     ('permission:write', 'Create, update and delete permissions'),
+    ('group:read',       'List and fetch groups'),
+    ('group:write',      'Create, update and delete groups'),
     ('role:read',        'List and fetch roles'),
     ('role:write',       'Create, update and delete roles'),
     ('user:read',        'List and fetch users'),
@@ -56,6 +58,27 @@ insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r join permissions p
         on p.name in ('category:read', 'product:read')
     where r.name = 'READER';
+
+-- Groups bundle roles. READER appears in all three and ADMIN in one, so the seed data exercises
+-- both directions of the many-to-many: a group holding several roles, and a role in several groups.
+insert into groups (name, description) values
+    ('CATALOGUE_TEAM', 'Everyone who works on the catalogue'),
+    ('AUDITORS',       'Read-only reviewers'),
+    ('SUPERVISORS',    'Senior staff with administrative access');
+
+insert into group_roles (group_id, role_id)
+    select g.id, r.id from groups g join roles r
+        on r.name in ('CATALOGUE_EDITOR', 'READER')
+    where g.name = 'CATALOGUE_TEAM';
+
+insert into group_roles (group_id, role_id)
+    select g.id, r.id from groups g join roles r on r.name = 'READER'
+    where g.name = 'AUDITORS';
+
+insert into group_roles (group_id, role_id)
+    select g.id, r.id from groups g join roles r
+        on r.name in ('ADMIN', 'READER')
+    where g.name = 'SUPERVISORS';
 
 -- password_hash holds BCrypt output. The plaintext for these development accounts is
 -- admin/admin-password, editor/editor-password and viewer/viewer-password. Rotate or delete them

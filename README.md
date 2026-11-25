@@ -85,10 +85,14 @@ password). It is explicitly `permitAll` in `SecurityConfig`, because Boot 4.1.2 
 ## Data model
 
 ```
-Catalogue:     Category 1 ────< N Product
+Catalogue:       Category 1 ────< N Product
 
-Access control:  User N >────< N Role N >────< N Permission
+Access control:  User  N >────< N Role  N >────< N Permission
+                 Group N >────< N Role
 ```
+
+A group bundles roles, many-to-many in both directions: a group holds several roles, and one role
+can belong to several groups.
 
 Every entity extends `AbstractEntity`, which supplies the `id` column; `Product` and `User` extend
 `AbstractAuditedEntity`, which adds `created_at`/`updated_at` and the `@PrePersist`/`@PreUpdate`

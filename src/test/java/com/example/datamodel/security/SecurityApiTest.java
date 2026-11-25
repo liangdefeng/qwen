@@ -121,14 +121,34 @@ class SecurityApiTest {
 
 		this.mockMvc.perform(get("/api/users").with(httpBasic("viewer", PASSWORD)))
 			.andExpect(status().isForbidden());
+		this.mockMvc.perform(get("/api/groups").with(httpBasic("viewer", PASSWORD)))
+			.andExpect(status().isForbidden());
 	}
 
 	@Test
 	void letsAnAdministratorReachTheAdministrationEndpoints() throws Exception {
-		Role admin = role("ADMIN", "user:read", "user:write");
+		Role admin = role("ADMIN", "user:read", "user:write", "group:read", "group:write");
 		seedUser("admin", true, admin);
 
 		this.mockMvc.perform(get("/api/users").with(httpBasic("admin", PASSWORD))).andExpect(status().isOk());
+		this.mockMvc.perform(get("/api/groups").with(httpBasic("admin", PASSWORD))).andExpect(status().isOk());
+	}
+
+	@Test
+	void letsACallerWithOnlyGroupReadListGroupsButNotChangeThem() throws Exception {
+		// Pins the read/write split for /api/groups specifically: a typo in either authority string
+		// would silently lock everyone out of that endpoint rather than fail a test.
+		Role groupReader = role("GROUP_READER", "group:read");
+		seedUser("auditor", true, groupReader);
+
+		this.mockMvc.perform(get("/api/groups").with(httpBasic("auditor", PASSWORD))).andExpect(status().isOk());
+		this.mockMvc
+			.perform(post("/api/groups").with(httpBasic("auditor", PASSWORD))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name": "AUDITORS", "roleIds": []}
+						"""))
+			.andExpect(status().isForbidden());
 	}
 
 	@Test

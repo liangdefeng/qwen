@@ -1,9 +1,5 @@
 package com.example.datamodel.user;
 
-import java.util.HashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.springframework.data.domain.Page;
@@ -15,18 +11,18 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.datamodel.api.ConflictException;
 import com.example.datamodel.api.NotFoundException;
 import com.example.datamodel.role.Role;
-import com.example.datamodel.role.RoleRepository;
+import com.example.datamodel.role.RoleResolver;
 
 @Service
 public class UserService {
 
 	private final UserRepository users;
 
-	private final RoleRepository roles;
+	private final RoleResolver roles;
 
 	private final PasswordEncoder passwordEncoder;
 
-	public UserService(UserRepository users, RoleRepository roles, PasswordEncoder passwordEncoder) {
+	public UserService(UserRepository users, RoleResolver roles, PasswordEncoder passwordEncoder) {
 		this.users = users;
 		this.roles = roles;
 		this.passwordEncoder = passwordEncoder;
@@ -48,7 +44,7 @@ public class UserService {
 			throw usernameTaken(request.username());
 		}
 		User user = new User(request.username(), this.passwordEncoder.encode(request.password()), request.enabled());
-		user.getRoles().addAll(resolveRoles(request.roleIds()));
+		user.getRoles().addAll(this.roles.resolve(request.roleIds()));
 		return UserResponse.from(this.users.save(user));
 	}
 
@@ -59,7 +55,7 @@ public class UserService {
 			throw usernameTaken(request.username());
 		}
 		// Resolved before anything is mutated, so an unknown role id leaves the user as it was.
-		Set<Role> resolved = resolveRoles(request.roleIds());
+		Set<Role> resolved = this.roles.resolve(request.roleIds());
 		user.setUsername(request.username());
 		// A null password means "leave the credential alone"; every other field is replaced.
 		if (request.password() != null) {
@@ -77,22 +73,6 @@ public class UserService {
 			throw notFound(id);
 		}
 		this.users.deleteById(id);
-	}
-
-	private Set<Role> resolveRoles(List<Long> roleIds) {
-		Map<Long, Role> byId = new HashMap<>();
-		for (Role role : this.roles.findAllById(roleIds)) {
-			byId.put(role.getId(), role);
-		}
-		Set<Role> resolved = new LinkedHashSet<>();
-		for (Long roleId : roleIds) {
-			Role role = byId.get(roleId);
-			if (role == null) {
-				throw new NotFoundException("Role", roleId);
-			}
-			resolved.add(role);
-		}
-		return resolved;
 	}
 
 	private static NotFoundException notFound(Long id) {
