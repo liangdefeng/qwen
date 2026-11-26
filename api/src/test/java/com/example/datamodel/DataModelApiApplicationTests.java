@@ -1,0 +1,42 @@
+package com.example.datamodel;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.context.ActiveProfiles;
+
+import com.example.datamodel.security.SecurityConfig;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class DataModelApiApplicationTests {
+
+	@Autowired
+	private ApplicationContext context;
+
+	@Test
+	void contextLoads() {
+		// The context starting is not the same as it being usable: the security filter chain is
+		// what every request passes through, so assert it was actually assembled.
+		assertThat(this.context.getBean(SecurityFilterChain.class)).isNotNull();
+		assertThat(this.context.getBean(SecurityConfig.class)).isNotNull();
+	}
+
+	@Test
+	void shouldBootstrapApplication_whenMainIsInvoked() {
+		// Exercises the real entry point. No web server is started, and the run is pointed at its
+		// own in-memory database so that its create-drop cycle cannot wipe the schema other test
+		// contexts are using. The context is closed by the shutdown hook at JVM exit.
+		assertThatCode(() -> DataModelApiApplication.main(
+				new String[] { "--spring.main.web-application-type=none",
+						"--spring.datasource.url=jdbc:h2:mem:bootstrap-probe;DB_CLOSE_DELAY=-1",
+						"--spring.sql.init.mode=never" }))
+			.doesNotThrowAnyException();
+	}
+
+}

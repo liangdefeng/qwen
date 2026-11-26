@@ -1,0 +1,26 @@
+server:
+  # The API application owns 8080 by default; the console takes 8081 so both can run at once.
+  # On a machine where 8080 is already taken, override both: the API with --server.port and this
+  # with --server.port plus a matching app.api.base-url.
+  port: 8081
+
+spring:
+  application:
+    name: data-model-ui
+
+  # Blocking HTTP calls to the API run on virtual threads rather than a fixed platform thread pool.
+  threads:
+    virtual:
+      enabled: true
+
+# The console has no database: everything it knows comes from the api application over HTTP.
+#
+# ui-service is a dedicated service account, not a person. It is seeded by the API's data.sql with
+# the ADMIN role. Using it means no user's plaintext password is ever held in a session; the
+# trade-off is that the API sees one identity for all console traffic, so per-user access is
+# enforced in the console by @RolesAllowed on each view. Rotate this before deploying anywhere real.
+app:
+  api:
+    base-url: http://localhost:8080
+    username: ui-service
+    password: ui-service-password

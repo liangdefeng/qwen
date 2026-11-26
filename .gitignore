@@ -37,13 +37,13 @@ build/
 .scannerwork/
 
 ### Vaadin Flow ###
-# src/main/frontend/generated is Vaadin's own client-side resource bundle, written by
-# vaadin:prepare-frontend on every build. It is generated output, not source: 400 files of
+# The generated frontend directory is Vaadin's own client-side resource bundle, written by
+# vaadin:prepare-frontend on every build. It is generated output, not source: ~400 files of
 # framework JS/TS that we never edit. The remaining entries only appear if a real frontend
 # build (npm/Vite) is ever triggered; the precompiled bundle means it currently is not.
-src/main/frontend/generated/
-frontend/generated/
-src/main/bundles/
+**/src/main/frontend/generated/
+**/frontend/generated/
+**/src/main/bundles/
 node_modules/
 .vaadin/
 /package.json

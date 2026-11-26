@@ -11,8 +11,17 @@
 	<groupId>com.example</groupId>
 	<artifactId>data-model-api</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
+	<packaging>pom</packaging>
 	<name>data-model-api</name>
-	<description>Data models exposed via REST APIs</description>
+	<description>Data models exposed via REST APIs, plus a Vaadin Flow console that consumes them</description>
+
+	<!-- Two independently deployable applications. They share no code: the ui module talks to the
+	     api module over HTTP, exactly as an external client would, so neither depends on the
+	     other's jar and the API's entities never reach the UI's classpath. -->
+	<modules>
+		<module>api</module>
+		<module>ui</module>
+	</modules>
 
 	<properties>
 		<java.version>25</java.version>
@@ -30,10 +39,10 @@
 		<sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
 		<!-- Vaadin's prepare-frontend writes ~400 generated JS/TS files here. They are framework
 		     output rather than source we author, so the scanner must not read or score them. -->
-		<sonar.exclusions>src/main/frontend/generated/**</sonar.exclusions>
-		<!-- Vaadin Flow. The starter depends on vaadin-core-internal (the free component set),
-		     not the commercial platform. vaadin-bom manages only com.vaadin artifacts, so it
-		     cannot override the Spring Boot 4.1.2 versions coming from the parent. -->
+		<sonar.exclusions>**/src/main/frontend/generated/**</sonar.exclusions>
+		<!-- Vaadin Flow. The starter depends on vaadin-core-internal (the free component set), not
+		     the commercial platform. vaadin-bom manages only com.vaadin artifacts, so it cannot
+		     override the Spring Boot versions coming from the parent. -->
 		<vaadin.version>25.3.6</vaadin.version>
 		<karibu.version>2.7.3</karibu.version>
 	</properties>
@@ -49,125 +58,9 @@
 			</dependency>
 		</dependencies>
 	</dependencyManagement>
-	<dependencies>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-h2console</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-data-jpa</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-validation</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-webmvc</artifactId>
-		</dependency>
-		<!-- Vaadin Flow: the UI is server-side Java. No JS/TS is written here and no JS framework
-		     is used; the client side is Vaadin's own precompiled web-component bundle. -->
-		<dependency>
-			<groupId>com.vaadin</groupId>
-			<artifactId>vaadin-spring-boot-starter</artifactId>
-		</dependency>
-		<!-- Development-mode support. Without it the embedded Tomcat context fails to start with
-		     "'vaadin-dev-server' not found" — a failure no MockMvc or Karibu test can catch,
-		     because neither boots a real servlet container. Optional so it is not transitive. -->
-		<dependency>
-			<groupId>com.vaadin</groupId>
-			<artifactId>vaadin-dev</artifactId>
-			<optional>true</optional>
-		</dependency>
-
-		<dependency>
-			<groupId>com.h2database</groupId>
-			<artifactId>h2</artifactId>
-			<scope>runtime</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-data-jpa-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-validation-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-webmvc-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-testcontainers</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.testcontainers</groupId>
-			<artifactId>testcontainers-junit-jupiter</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.testcontainers</groupId>
-			<artifactId>testcontainers-postgresql</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.postgresql</groupId>
-			<artifactId>postgresql</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<!-- Browserless Vaadin UI testing: drives views in a mocked UI so they can be covered by
-		     JaCoCo without a browser or a frontend build. Kotlin-based, driven from Java through
-		     the LocatorJ static helpers. -->
-		<dependency>
-			<groupId>com.github.mvysny.kaributesting</groupId>
-			<artifactId>karibu-testing-v24</artifactId>
-			<version>${karibu.version}</version>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>com.github.mvysny.kaributesting</groupId>
-			<artifactId>karibu-testing-v10-spring</artifactId>
-			<version>${karibu.version}</version>
-			<scope>test</scope>
-		</dependency>
-	</dependencies>
 
 	<build>
 		<plugins>
-			<plugin>
-				<groupId>org.springframework.boot</groupId>
-				<artifactId>spring-boot-maven-plugin</artifactId>
-			</plugin>
-			<!-- Generates the frontend/ scaffolding and build token that Vaadin Flow expects.
-			     Only prepare-frontend is bound: the UI uses the standard component set, which
-			     Vaadin serves from its precompiled bundle. -->
-			<plugin>
-				<groupId>com.vaadin</groupId>
-				<artifactId>vaadin-maven-plugin</artifactId>
-				<version>${vaadin.version}</version>
-				<executions>
-					<execution>
-						<goals>
-							<goal>prepare-frontend</goal>
-						</goals>
-					</execution>
-				</executions>
-			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
@@ -179,6 +72,8 @@
 					</environmentVariables>
 				</configuration>
 			</plugin>
+			<!-- Inherited by both modules. JaCoCo's report and check goals skip themselves in a
+			     module with no execution data, so this parent (packaging pom) is unaffected. -->
 			<plugin>
 				<groupId>org.jacoco</groupId>
 				<artifactId>jacoco-maven-plugin</artifactId>
@@ -197,7 +92,7 @@
 							<goal>report</goal>
 						</goals>
 					</execution>
-					<!-- Fails the build unless every counter is fully covered:
+					<!-- Fails the build unless every counter is fully covered, per module:
 					     ./mvnw verify -->
 					<execution>
 						<id>jacoco-check-100-percent</id>
