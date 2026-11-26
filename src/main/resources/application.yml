@@ -30,3 +30,15 @@ spring:
     console:
       enabled: true
       path: /h2-console
+
+# Credentials the Vaadin UI uses to call this application's own REST API. The UI chain is
+# session-based and the API chain is stateless HTTP Basic, and the API deliberately does not accept
+# the UI's session cookie, so the UI needs an account of its own. ApiProperties documents the
+# trade-off: the API sees one identity for all UI traffic, so per-user authorization has to be
+# enforced in the UI. Rotate this password, and the seeded hash in data.sql, before deploying.
+# server.port is interpolated so the UI keeps working on whatever port the app was started on.
+app:
+  api:
+    base-url: http://localhost:${server.port:8080}
+    username: ui-service
+    password: ui-service-password

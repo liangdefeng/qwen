@@ -83,13 +83,18 @@ insert into group_roles (group_id, role_id)
 -- password_hash holds BCrypt output. The plaintext for these development accounts is
 -- admin/admin-password, editor/editor-password and viewer/viewer-password. Rotate or delete them
 -- before this configuration reaches anywhere that matters.
+--
+-- ui-service is not a person: it is the account the Vaadin UI authenticates with when it calls this
+-- application's own REST API (see app.api.* in application.yml). Its password,
+-- ui-service-password, is committed just like the others and needs rotating just as much.
 insert into users (username, password_hash, enabled, created_at, updated_at) values
-    ('admin',  '$2a$10$oBiBDkaC4Sh26Sw8GHuhgejeltQah5sE0dSF5MK2.xQfcHBPwMYxS', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('editor', '$2a$10$40lQGdkAkXpI2iHswIALE.OD56VhIBQCV6RpBybOB16I13xoirKB2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('viewer', '$2a$10$yzGkK3OzpUaCduamxU8wVeeiaXTdLktcdWtcVP7UsEV64g8vR1oAq', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    ('admin',      '$2a$10$oBiBDkaC4Sh26Sw8GHuhgejeltQah5sE0dSF5MK2.xQfcHBPwMYxS', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('editor',     '$2a$10$40lQGdkAkXpI2iHswIALE.OD56VhIBQCV6RpBybOB16I13xoirKB2', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('viewer',     '$2a$10$yzGkK3OzpUaCduamxU8wVeeiaXTdLktcdWtcVP7UsEV64g8vR1oAq', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('ui-service', '$2a$10$cIla20293iBDEaReOX1wV.Z..8gHSQQSKqImk7t8Zjy6IgmegHzpm', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 insert into user_roles (user_id, role_id)
-    select u.id, r.id from users u join roles r on r.name = 'ADMIN' where u.username = 'admin';
+    select u.id, r.id from users u join roles r on r.name = 'ADMIN' where u.username in ('admin', 'ui-service');
 
 insert into user_roles (user_id, role_id)
     select u.id, r.id from users u join roles r on r.name = 'CATALOGUE_EDITOR' where u.username = 'editor';
