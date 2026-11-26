@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.example.datamodel.api.ConflictException;
 import com.example.datamodel.api.NotFoundException;
+import com.example.datamodel.api.Search;
 
 @Service
 public class CategoryService {
@@ -18,8 +19,8 @@ public class CategoryService {
 	}
 
 	@Transactional(readOnly = true)
-	public Page<CategoryResponse> findAll(Pageable pageable) {
-		return this.categories.findAll(pageable).map(CategoryResponse::from);
+	public Page<CategoryResponse> findAll(Pageable pageable, String search) {
+		return this.categories.search(Search.likePattern(search), pageable).map(CategoryResponse::from);
 	}
 
 	@Transactional(readOnly = true)

@@ -47,12 +47,32 @@ class CategoryServiceTest {
 
 	@Test
 	void shouldReturnMappedPage_whenListingCategories() {
-		given(this.categories.findAll(PAGEABLE))
+		given(this.categories.search(null, PAGEABLE))
 			.willReturn(new PageImpl<>(List.of(category(1L, "Hardware", "Devices"))));
 
-		Page<CategoryResponse> page = this.service.findAll(PAGEABLE);
+		Page<CategoryResponse> page = this.service.findAll(PAGEABLE, null);
 
 		assertThat(page.getContent()).containsExactly(new CategoryResponse(1L, "Hardware", "Devices"));
+	}
+
+	@Test
+	void shouldLowerCaseAndWrapTheTerm_whenSearching() {
+		given(this.categories.search("%hard%", PAGEABLE)).willReturn(Page.empty(PAGEABLE));
+
+		this.service.findAll(PAGEABLE, "  HARD  ");
+
+		// One repository method with a nullable pattern, rather than the service branching between
+		// "everything" and "matching".
+		then(this.categories).should().search("%hard%", PAGEABLE);
+	}
+
+	@Test
+	void shouldPassANullPattern_whenTheSearchTermIsBlank() {
+		given(this.categories.search(null, PAGEABLE)).willReturn(Page.empty(PAGEABLE));
+
+		this.service.findAll(PAGEABLE, "   ");
+
+		then(this.categories).should().search(null, PAGEABLE);
 	}
 
 	@Test

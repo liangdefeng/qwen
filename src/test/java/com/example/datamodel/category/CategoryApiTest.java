@@ -169,6 +169,29 @@ class CategoryApiTest {
 	}
 
 	@Test
+	void filtersCategoriesBySearchTermIgnoringCase() throws Exception {
+		this.categories.save(new Category("Hardware", null));
+		this.categories.save(new Category("Software", null));
+		this.categories.save(new Category("Peripherals", null));
+
+		this.mockMvc.perform(get("/api/categories").param("search", "WARE"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.page.totalElements").value(2))
+			.andExpect(jsonPath("$.content[0].name").value("Hardware"))
+			.andExpect(jsonPath("$.content[1].name").value("Software"));
+	}
+
+	@Test
+	void returnsEverything_whenTheSearchParameterIsAbsent() throws Exception {
+		this.categories.save(new Category("Hardware", null));
+		this.categories.save(new Category("Software", null));
+
+		this.mockMvc.perform(get("/api/categories"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.page.totalElements").value(2));
+	}
+
+	@Test
 	void refusesToDeleteCategoryThatStillHasProducts() throws Exception {
 		Category saved = this.categories.save(new Category("Hardware", null));
 		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, saved));
