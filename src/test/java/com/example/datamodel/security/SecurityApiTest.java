@@ -13,6 +13,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -57,8 +58,10 @@ class SecurityApiTest {
 	@Autowired
 	private MockMvc mockMvc;
 
+	// /h2-console lives on the UI chain, not the API chain, so that is the one to inspect.
 	@Autowired
-	private SecurityFilterChain securityFilterChain;
+	@Qualifier("uiFilterChain")
+	private SecurityFilterChain uiFilterChain;
 
 	@Autowired
 	private UserRepository users;
@@ -169,7 +172,7 @@ class SecurityApiTest {
 		// the classpath its springServlet is mapped to /* and MockMvc has no servlet container to
 		// resolve that forward against, so dispatching an unmapped path fails for reasons that have
 		// nothing to do with security.
-		List<Filter> filters = this.securityFilterChain.getFilters();
+		List<Filter> filters = this.uiFilterChain.getFilters();
 		MockFilterChain chain = new MockFilterChain(new HttpServlet() {
 		}, filters.toArray(Filter[]::new));
 

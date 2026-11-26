@@ -28,9 +28,11 @@ class DataModelApiApplicationTests {
 
 	@Test
 	void contextLoads() {
-		// The context starting is not the same as it being usable: the security filter chain is
-		// what every request now passes through, so assert it was actually assembled.
-		assertThat(this.context.getBean(SecurityFilterChain.class)).isNotNull();
+		// The context starting is not the same as it being usable: the security filter chains are
+		// what every request now passes through, so assert both were actually assembled. They are
+		// looked up by name because there is no longer a single SecurityFilterChain bean.
+		assertThat(this.context.getBean("apiFilterChain", SecurityFilterChain.class)).isNotNull();
+		assertThat(this.context.getBean("uiFilterChain", SecurityFilterChain.class)).isNotNull();
 		assertThat(this.context.getBean(SecurityConfig.class)).isNotNull();
 	}
 
