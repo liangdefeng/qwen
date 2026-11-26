@@ -28,7 +28,27 @@
 		<sonar.java.source>25</sonar.java.source>
 		<!-- Without this the scanner reports 0% coverage: it does not find the JaCoCo report by itself. -->
 		<sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+		<!-- Vaadin's prepare-frontend writes ~400 generated JS/TS files here. They are framework
+		     output rather than source we author, so the scanner must not read or score them. -->
+		<sonar.exclusions>src/main/frontend/generated/**</sonar.exclusions>
+		<!-- Vaadin Flow. The starter depends on vaadin-core-internal (the free component set),
+		     not the commercial platform. vaadin-bom manages only com.vaadin artifacts, so it
+		     cannot override the Spring Boot 4.1.2 versions coming from the parent. -->
+		<vaadin.version>25.3.6</vaadin.version>
+		<karibu.version>2.7.3</karibu.version>
 	</properties>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>com.vaadin</groupId>
+				<artifactId>vaadin-bom</artifactId>
+				<version>${vaadin.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 	<dependencies>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -49,6 +69,12 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
+		</dependency>
+		<!-- Vaadin Flow: the UI is server-side Java. No JS/TS is written here and no JS framework
+		     is used; the client side is Vaadin's own precompiled web-component bundle. -->
+		<dependency>
+			<groupId>com.vaadin</groupId>
+			<artifactId>vaadin-spring-boot-starter</artifactId>
 		</dependency>
 
 		<dependency>
@@ -96,6 +122,21 @@
 			<artifactId>postgresql</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- Browserless Vaadin UI testing: drives views in a mocked UI so they can be covered by
+		     JaCoCo without a browser or a frontend build. Kotlin-based, driven from Java through
+		     the LocatorJ static helpers. -->
+		<dependency>
+			<groupId>com.github.mvysny.kaributesting</groupId>
+			<artifactId>karibu-testing-v24</artifactId>
+			<version>${karibu.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.github.mvysny.kaributesting</groupId>
+			<artifactId>karibu-testing-v10-spring</artifactId>
+			<version>${karibu.version}</version>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<build>
@@ -103,6 +144,21 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+			<!-- Generates the frontend/ scaffolding and build token that Vaadin Flow expects.
+			     Only prepare-frontend is bound: the UI uses the standard component set, which
+			     Vaadin serves from its precompiled bundle. -->
+			<plugin>
+				<groupId>com.vaadin</groupId>
+				<artifactId>vaadin-maven-plugin</artifactId>
+				<version>${vaadin.version}</version>
+				<executions>
+					<execution>
+						<goals>
+							<goal>prepare-frontend</goal>
+						</goals>
+					</execution>
+				</executions>
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

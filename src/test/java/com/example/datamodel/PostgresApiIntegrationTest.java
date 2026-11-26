@@ -1,6 +1,7 @@
 package com.example.datamodel;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.util.stream.Stream;
 
 import javax.sql.DataSource;
 
@@ -21,6 +23,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,6 +31,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.junit.jupiter.Container;
@@ -110,6 +114,18 @@ class PostgresApiIntegrationTest {
 		return DockerClientFactory.instance().isDockerAvailable();
 	}
 
+	// Vaadin's Spring integration installs a JVM-global SecurityContextHolderStrategy that resolves
+	// the context from the current Vaadin UI. Under this stateless chain it leaves the thread-local
+	// cleared once a request finishes, so the class-level @WithMockUser survives only the first
+	// dispatch. A test issuing several requests must re-establish the context on each one.
+	private static RequestPostProcessor tester() {
+		return user("catalogue-tester")
+			.authorities(Stream
+				.of("category:read", "category:write", "product:read", "product:write", "user:read", "group:read")
+				.map(SimpleGrantedAuthority::new)
+				.toArray(GrantedAuthority[]::new));
+	}
+
 	@Test
 	void shouldConnectToTheContainerizedDatabase_whenServiceConnectionIsUsed() throws Exception {
 		// Guards against this tier silently falling back to H2.
@@ -123,7 +139,7 @@ class PostgresApiIntegrationTest {
 	@Test
 	void shouldCreateCategoryAndGenerateAnIdentity_whenRunningOnPostgres() throws Exception {
 		MvcResult result = this.mockMvc
-			.perform(post("/api/categories").contentType(MediaType.APPLICATION_JSON)
+			.perform(post("/api/categories").with(tester()).contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"name": "Hardware", "description": "Physical devices"}
 						"""))
@@ -135,7 +151,7 @@ class PostgresApiIntegrationTest {
 		Object id = JsonPath.read(result.getResponse().getContentAsString(), "$.id");
 		assertThat(result.getResponse().getHeader("Location")).endsWith("/api/categories/" + id);
 
-		this.mockMvc.perform(get("/api/categories/{id}", id))
+		this.mockMvc.perform(get("/api/categories/{id}", id).with(tester()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.id").value(id))
 			.andExpect(jsonPath("$.description").value("Physical devices"));
@@ -222,13 +238,13 @@ class PostgresApiIntegrationTest {
 
 		// All three many-to-many join tables are generated DDL, not hand-written, so this is the
 		// check that they were generated correctly for PostgreSQL as well as for H2.
-		this.mockMvc.perform(get("/api/users/{id}", saved.getId()))
+		this.mockMvc.perform(get("/api/users/{id}", saved.getId()).with(tester()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.username").value("editor"))
 			.andExpect(jsonPath("$.enabled").value(true))
 			.andExpect(jsonPath("$.roles[0]").value("CATALOGUE_EDITOR"));
 
-		this.mockMvc.perform(get("/api/groups/{id}", team.getId()))
+		this.mockMvc.perform(get("/api/groups/{id}", team.getId()).with(tester()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.name").value("CATALOGUE_TEAM"))
 			.andExpect(jsonPath("$.roles[0]").value("CATALOGUE_EDITOR"));

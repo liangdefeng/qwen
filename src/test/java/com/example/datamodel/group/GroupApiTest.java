@@ -1,6 +1,7 @@
 package com.example.datamodel.group;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -8,15 +9,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.stream.Stream;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.datamodel.role.Role;
@@ -31,6 +37,17 @@ import jakarta.persistence.EntityManager;
 @Transactional
 @WithMockUser(username = "security-tester", authorities = { "group:read", "group:write" })
 class GroupApiTest {
+
+	// Vaadin's Spring integration installs a JVM-global SecurityContextHolderStrategy that resolves
+	// the context from the current Vaadin UI. Under this stateless chain it leaves the thread-local
+	// cleared once a request finishes, so the class-level @WithMockUser survives only the first
+	// dispatch. A test issuing several requests must re-establish the context on each one.
+	private static RequestPostProcessor tester() {
+		return user("security-tester")
+			.authorities(Stream.of("group:read", "group:write")
+				.map(SimpleGrantedAuthority::new)
+				.toArray(GrantedAuthority[]::new));
+	}
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -225,7 +242,7 @@ class GroupApiTest {
 		Role editor = this.roles.save(new Role("CATALOGUE_EDITOR", null));
 
 		// One group holding several roles...
-		this.mockMvc.perform(post("/api/groups").contentType(MediaType.APPLICATION_JSON)
+		this.mockMvc.perform(post("/api/groups").with(tester()).contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{"name": "CATALOGUE_TEAM", "roleIds": [%d, %d]}
 					""".formatted(editor.getId(), reader.getId())))
@@ -233,14 +250,14 @@ class GroupApiTest {
 			.andExpect(jsonPath("$.roles.length()").value(2));
 
 		// ...and the same READER role appearing in a second and a third group.
-		this.mockMvc.perform(post("/api/groups").contentType(MediaType.APPLICATION_JSON)
+		this.mockMvc.perform(post("/api/groups").with(tester()).contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{"name": "AUDITORS", "roleIds": [%d]}
 					""".formatted(reader.getId())))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.roles[0]").value("READER"));
 
-		this.mockMvc.perform(post("/api/groups").contentType(MediaType.APPLICATION_JSON)
+		this.mockMvc.perform(post("/api/groups").with(tester()).contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{"name": "SUPERVISORS", "roleIds": [%d]}
 					""".formatted(reader.getId())))

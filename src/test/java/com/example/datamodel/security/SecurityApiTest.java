@@ -9,16 +9,22 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +35,9 @@ import com.example.datamodel.role.Role;
 import com.example.datamodel.role.RoleRepository;
 import com.example.datamodel.user.User;
 import com.example.datamodel.user.UserRepository;
+
+import jakarta.servlet.Filter;
+import jakarta.servlet.http.HttpServlet;
 
 /**
  * End-to-end tests for the access-control layer: authentication over HTTP Basic against the
@@ -47,6 +56,9 @@ class SecurityApiTest {
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@Autowired
+	private SecurityFilterChain securityFilterChain;
 
 	@Autowired
 	private UserRepository users;
@@ -153,9 +165,19 @@ class SecurityApiTest {
 
 	@Test
 	void opensTheH2ConsoleWithoutAuthentication() throws Exception {
-		// MockMvc has no H2 console servlet registered, so a 404 from the DispatcherServlet is the
-		// evidence that the filter chain let the request through; a 401 would mean it did not.
-		this.mockMvc.perform(get("/h2-console/")).andExpect(status().isNotFound());
+		// Drives the security filter chain directly instead of going through MockMvc. With Vaadin on
+		// the classpath its springServlet is mapped to /* and MockMvc has no servlet container to
+		// resolve that forward against, so dispatching an unmapped path fails for reasons that have
+		// nothing to do with security.
+		List<Filter> filters = this.securityFilterChain.getFilters();
+		MockFilterChain chain = new MockFilterChain(new HttpServlet() {
+		}, filters.toArray(Filter[]::new));
+
+		chain.doFilter(new MockHttpServletRequest("GET", "/h2-console/"), new MockHttpServletResponse());
+
+		// MockFilterChain records the request only if the filters let it through to the servlet, so
+		// a non-null request is the evidence that /h2-console/** is really permitAll.
+		assertThat(chain.getRequest()).isNotNull();
 	}
 
 	@Test
