@@ -11,6 +11,8 @@ Context file for Qwen Code sessions working in `/home/liangdf/qwen`.
 - **Language:** Java 25 (LTS) — compiled with `--release 25` (OpenJDK 25.0.5 here, `JAVA_HOME` unset). Records and text blocks are used idiomatically. JPA entities must stay ordinary mutable classes with a no-arg constructor; they cannot be records.
 - **Framework:** Spring Boot **4.1.2** (Spring Framework 7.0.10) with Spring Web MVC, Spring Data JPA 4.1.2, Hibernate 7.4.13.Final and Jakarta Bean Validation.
 - **Security:** **Spring Security 7.1.2** via `spring-boot-starter-security`. Stateless HTTP Basic against BCrypt hashes in the `users` table, authorized per endpoint by permission name. See **Access control** below.
+- **Modules:** the reactor is **two independently deployable Spring Boot applications** — `api` (JPA models over REST, stateless Basic, no Vaadin) and `ui` (Vaadin Flow console, no database). They **share no code**: `ui` deliberately does not depend on the `api` jar, because that would put Hibernate and the entities on the console's classpath. The price is that `ui/dto` holds its own copies of the wire records, kept in step by hand.
+- **UI:** **Vaadin Flow 25.3.6**, server-side Java only — no JS/TS is authored and **no Node, npm or Vite build is triggered** (`prepare-frontend` uses Vaadin's precompiled bundle; verified by the absence of `node_modules` and of any downloaded toolchain in `~/.vaadin`). Karibu Testing 2.7.3 drives the views headlessly so they can be covered. Vaadin 25 has **no `VaadinWebSecurity`** — use `http.with(VaadinSecurityConfigurer.vaadin(), v -> v.loginView(X.class))` — and its own `@PermitAll`/`@RolesAllowed` are gone in favour of `jakarta.annotation.security`.
 - **Database:** **H2 2.4.240, in-memory.** Schema generated from entity annotations (`ddl-auto=create-drop`), seeded from `data.sql`. See **Database decisions** below for what was tried and rejected.
 - **Build Tool:** Maven via the wrapper — `./mvnw` bootstraps Maven 3.10.0 into `~/.m2/wrapper`. No system Maven, no Gradle.
 - **JSON:** **Jackson 3.1.7** — `jackson-databind`/`jackson-core` are 3.x (`tools.jackson.*`); `jackson-annotations` is still 2.21 (`com.fasterxml.jackson.annotation`).
@@ -20,15 +22,17 @@ Context file for Qwen Code sessions working in `/home/liangdf/qwen`.
 
 ## Build & Test Commands
 
-- **Compile & Package:** `./mvnw clean package -DskipTests`
-- **Run All Tests:** `./mvnw test` — **158 tests, all passing**
-- **Run Single Test Class:** `./mvnw test -Dtest=ProductApiTest`
-- **Tests + coverage gate:** `./mvnw verify` — runs the tests, writes the JaCoCo report, and **fails the build unless every counter is at 100%**. This is the command to trust.
-- **Start Application Locally:** `./mvnw spring-boot:run -Dspring-boot.run.profiles=local`
-- **Every `/api/**` call now needs credentials.** `data.sql` seeds `admin`/`admin-password`, `editor`/`editor-password` and `viewer`/`viewer-password`. `curl -u viewer:viewer-password …` gets 200 on reads and 403 on writes. The hashes are committed, so rotate before this goes anywhere real.
+- **Compile & Package:** `./mvnw clean package -DskipTests` — produces `api/target/api-*.jar` and `ui/target/ui-*.jar`
+- **Run All Tests:** `./mvnw test` — **222 tests, all passing** (195 in `api`, 27 in `ui`)
+- **Run One Module:** `./mvnw -pl api test` or `./mvnw -pl ui test`
+- **Run Single Test Class:** `./mvnw -pl api test -Dtest=ProductApiTest`
+- **Tests + coverage gate:** `./mvnw verify` — runs both modules and **fails unless every counter is at 100% in each module separately**. This is the command to trust.
+- **Start the API:** `./mvnw -pl api spring-boot:run -Dspring-boot.run.arguments=--server.port=8081`
+- **Start the console:** `./mvnw -pl ui spring-boot:run -Dspring-boot.run.arguments="--server.port=8082 --app.api.base-url=http://localhost:8081"`. **Start the API first** — the console has no user store and authenticates every login against `GET /api/me`.
+- **Every `/api/**` call needs credentials.** `data.sql` seeds `admin`/`admin-password`, `editor`/`editor-password` and `viewer`/`viewer-password` for humans, plus `ui-service`/`ui-service-password` (ADMIN) which the console uses for its data calls. The hashes are committed, so rotate before this goes anywhere real.
 - Add `-B -ntp` for machine-readable output.
-- **Port 8080 is permanently occupied** on this machine by an unrelated Tomcat service, so the app fails to start there. Use `-Dspring-boot.run.arguments=--server.port=8081`. Do not kill whatever holds 8080 — it is not part of this project.
-- **Always run `clean` after deleting or renaming a file under `src/*/resources`.** Maven does not prune `target/`, so the stale copy stays on the classpath and keeps affecting builds. This caused a genuinely confusing failure here.
+- **Port 8080 is permanently occupied** on this machine by an unrelated Tomcat service, so the API fails to start there. Use `--server.port=8081` **and** point the console's `--app.api.base-url` at it, since that defaults to 8080. Do not kill whatever holds 8080 — it is not part of this project.
+- **Always run `clean` after deleting or renaming a file under `*/src/*/resources`.** Maven does not prune `target/`, so the stale copy stays on the classpath and keeps affecting builds. This caused a genuinely confusing failure here.
 
 ## Architecture & Package Structure
 
@@ -56,10 +60,22 @@ com.example.datamodel.<thing>/
 Hibernate's DDL script. The timestamp pair was worth extracting on merit: both columns are `not null`,
 so an entity that half-copied the callback would fail on insert instead of degrading quietly.
 
-Five aggregates exist today — `category/` and `product/` (`Category` one → `Product` many), plus the
-access-control trio `user/`, `role/`, `permission/` (`User` N ↔ N `Role` N ↔ N `Permission`).
+Six aggregates exist today in `api` — `category/` and `product/` (`Category` one → `Product` many),
+plus the access-control set `user/`, `role/`, `permission/`, `group/`
+(`User` N ↔ N `Role` N ↔ N `Permission`, and `Group` N ↔ N `Role`).
 `com.example.datamodel.security/` is **not** an aggregate: it holds `SecurityConfig`,
-`DatabaseUserDetailsService` and `SecurityUser`, and depends on `user`.
+`DatabaseUserDetailsService` and `SecurityUser`, and depends on `user`. Nor is
+`com.example.datamodel.me/` — it is the `GET /api/me` endpoint the console logs in against.
+
+**Group is the one association with no effect on authorization.** A group bundles roles, but nothing
+links a *user* to a group, so joining a role to a group does not change what any user may do. That is
+exactly what was asked for ("a role can be added to multiple groups, and a group can have multiple
+roles"); adding `User` N ↔ N `Group` and folding group-derived roles into `SecurityUser` is the
+obvious next step if groups are meant to grant access.
+
+**`role/RoleResolver`** is shared by `user` and `group`: both need role ids resolved to entities with
+a 404 naming the missing id. It exists because two byte-identical copies of that loop pushed the
+project over SonarQube's duplication threshold.
 
 **Dependency rule:** dependencies point one way only — `product` → `category`, `user` → `role` →
 `permission`, `security` → `user`. Never the reverse. Only the owning side of each association is
@@ -108,7 +124,7 @@ between requests.
 
 ## Testing Standards
 
-Five tiers, **158 tests, 100% coverage on every JaCoCo counter**:
+**222 tests across the two modules — 195 in `api`, 27 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
 
 - **Unit Tests (62):** JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`) for service-layer logic **without loading the Spring context** — `CategoryServiceTest` (11), `ProductServiceTest` (14), `PermissionServiceTest` (11), `RoleServiceTest` (13), `UserServiceTest` (13). `PasswordEncoder` is a mock here, so these assert hashing is *delegated*, not re-implement BCrypt.
 - **API tests (65):** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional` with MockMvc — `CategoryApiTest` (11), `ProductApiTest` (10), `PermissionApiTest` (12), `RoleApiTest` (14), `UserApiTest` (18).
@@ -116,6 +132,11 @@ Five tiers, **158 tests, 100% coverage on every JaCoCo counter**:
 - **Security test (12):** `SecurityApiTest` — the 401/403/200 matrix end to end through the real filter chain, plus authority derivation and de-duplication.
 - **Container tier (6):** `PostgresApiIntegrationTest` — see **Testcontainers** below.
 - Plus `DataModelApiApplicationTests` (2): a context smoke test and `shouldBootstrapApplication_whenMainIsInvoked`.
+
+The `ui` tiers:
+
+- **Client tests:** `ApiClientTest` (7) uses `MockRestServiceServer` to assert what actually goes over the wire — the `Authorization` header, the `search` query parameter, request bodies, the paged envelope. `ApiAuthenticationProviderTest` (3) covers login success, rejection, and that the plaintext is not retained.
+- **View tests:** `CategoryViewTest` (12), `HomeViewTest`, `LoginViewTest`, `MainLayoutTest`, `UiApplicationTests` (2). Karibu Testing drives the views in a mocked Vaadin session, so grids, dialogs, search and both API-failure paths are covered **without a browser**. See **Vaadin console** below for the two constraints this imposes on how a view may be written.
 - **Security in tests:** the API test classes carry a class-level `@WithMockUser` granting only the authorities they need. **Do not "fix" a 401 by adding `@AutoConfigureMockMvc(addFilters = false)`** — that switches the filter chain off and silently stops testing authorization. `SecurityApiTest` deliberately has no class-level mock user, because its whole purpose is the rejections.
 - **Naming:** `shouldExpectedBehavior_whenCondition` — applied to the Mockito unit tests, the container tier and `shouldBootstrapApplication_whenMainIsInvoked` (69 methods). **The other 89 API/repository/security/context tests still use descriptive names** (e.g. `createsCategoryAndReturns201WithLocation`); rename them when touching those files, or on request.
 - Tests activate the `test` profile (`@ActiveProfiles("test")`) → `src/test/resources/application-test.yml`.
@@ -128,7 +149,7 @@ and CLASS at BUNDLE level. `./mvnw verify` prints `All coverage checks have been
 report lands in `target/site/jacoco/index.html`.
 
 - **There are no exclusions.** Instead of excluding the bootstrap class, `shouldBootstrapApplication_whenMainIsInvoked` calls `main` with `--spring.main.web-application-type=none` and its own `jdbc:h2:mem:bootstrap-probe` database. That isolation matters — a second context running `create-drop` against the shared `datamodel` database would wipe the schema other test contexts are using.
-- **Current status:** 1982/1982 instructions, 52/52 branches, 412/412 lines, 175/175 methods, 35/35 classes — zero missed.
+- **Current status:** **100% in both modules, zero missed** — `api` 2337/2337 instructions, 60/60 branches, 44/44 classes; `ui` 873/873 instructions, 10/10 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
 - **Keep it at 100%:** new code ships with its test in the same change. `./mvnw verify` is the gate.
 - **JaCoCo filters record accessors and generated `equals`/`hashCode`/`toString`** — verified by reading `jacoco.xml`, where a DTO record shows only `<init>` and its `from(...)`. Adding a record is therefore cheap. **Entity accessors are *not* filtered:** every getter and setter on an `@Entity` counts and must be reached by a test, so do not add a setter nothing calls. Repository interfaces are not counted at all (no code, and Spring Data's implementation is a runtime proxy).
 - **Lambdas count as separate synthetic methods.** `() -> notFound(id)` is covered only if some test takes that branch; a `stream().filter(x -> …)` predicate is covered only if the stream is non-empty. This is exactly why `RoleService.resolvePermissions` and `UserService.resolveRoles` are plain `for` loops rather than streams — their branches are reachable without conjuring a non-empty stream.
@@ -204,7 +225,7 @@ duplication against a 3% threshold; 0 open issues.
   request carries nothing to forge. The justification is in a comment above the call **and** on the
   SonarQube issue. Revisit it the moment cookie- or session-based auth is introduced.
 - **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first: it
-  breaks every non-browser client and all 158 tests.
+  breaks every non-browser client and all 222 tests.
 - **The default "Sonar way" gate scores *new code* only.** On a first analysis there is no baseline,
   so every `new_*` condition reads 0 and the gate returns `OK` trivially — the badge proves nothing
   on its own. Read the overall measures.
@@ -212,6 +233,37 @@ duplication against a 3% threshold; 0 open issues.
   similar. Check `/api/measures/search` per file before refactoring: the controllers and services
   that share a shape do not trip the 100-token CPD threshold, and inventing an abstraction for them
   would be churn.
+
+## Vaadin console (`ui` module)
+
+Server-side **Vaadin Flow 25.3.6**. No JS/TS is authored and **no Node, npm or Vite build runs** —
+`prepare-frontend` uses Vaadin's precompiled bundle, verified by the absence of `node_modules` and of
+any downloaded toolchain in `~/.vaadin`. The ~400 files under `ui/src/main/frontend/generated/` are
+Vaadin's own client-side resources (Vaadin 25 does bundle React for its router outlet); they are
+gitignored and excluded from the Sonar scan via `sonar.exclusions`.
+
+- **The console has no database.** It authenticates a login by presenting the submitted credentials
+  to `GET /api/me` over Basic (`ApiAuthenticationProvider`); a 200 means they are valid. The password
+  is used for that one call and then dropped — the returned token carries no credentials, so no
+  plaintext ever reaches the session.
+- **Data calls use a shared `ui-service` account** (ADMIN), configured in `app.api.*`. The
+  consequence matters: the API sees one identity for all console traffic, so its per-user permission
+  matrix does *not* constrain console users. `@RolesAllowed` on each view is what does, which makes
+  it load-bearing rather than decorative. **That denial is not yet verified at runtime** — Vaadin
+  serves the same bootstrap HTML to every authenticated caller and applies navigation access control
+  during the UIDL round-trip, so `curl` cannot observe it. It needs a Karibu test using
+  `MockVaadin.login(...)` with a READER-only principal.
+- **Two coverage-driven constraints on `CrudView`:** columns must be declared with *method
+  references* (`CategoryResponse::name`), which compile to a direct method handle and add no
+  synthetic method for JaCoCo to require a test for — lambdas would; and row actions go on the
+  toolbar, never in a per-row `ComponentRenderer`, whose lambda only runs when a real browser renders
+  the row. Dialog buttons belong in the dialog *body*, not its footer: the footer is not a
+  `Component` parent and is invisible to a headless component-tree walk.
+- **Only `CategoryView` exists.** Product, User, Role, Permission and Group still need views, and
+  their list endpoints still need the `?search=` parameter that `CategoryRepository.search` has.
+- **Never yet run together.** Each module is green in isolation, but the two applications have not
+  been started side by side, so the console logging in against a live API is untested. Do that before
+  trusting the split.
 
 ## Spring Boot 4 gotchas (verified here — do not assume Boot 3 knowledge applies)
 
@@ -247,6 +299,6 @@ duplication against a 3% threshold; 0 open issues.
 1. **Commit after verified work; never push.** Once a change builds and the tests pass, stage the files belonging to that change and commit with a conventional-commit message (`feat:`, `fix:`, `test:`, `docs:`, `build:`, `refactor:`). Stage only paths that belong to the change — no `git add -A` when unrelated edits are present. **Never `git push` unless explicitly asked.** There is no remote configured; the branch is `master`.
 2. **`com.example.datamodel` and the `data-model-api` artifact id are Initializr placeholders.** Renaming touches every source file plus `pom.xml` — confirm first.
 3. **Verify Boot 4 APIs empirically instead of recalling Boot 3.** Inspect the jars (`javap`, or `zipfile` over the dependency classpath) before relying on a class, annotation or property. Several plausible guesses were wrong — the H2 console's missing `SecurityFilterChain` and the `-test` starter variants were both found this way.
-4. **Now present:** Spring Security (HTTP Basic + RBAC) and a Testcontainers tier. **Still absent, and not to be added unprompted:** Actuator, OpenAPI/Swagger, observability, and Flyway/Liquibase migrations.
+4. **Now present:** Spring Security (HTTP Basic + RBAC), a Testcontainers tier, and a Vaadin Flow console in a second module. **Still absent, and not to be added unprompted:** Actuator, OpenAPI/Swagger, observability, and Flyway/Liquibase migrations. Five of the six model screens are still unwritten — see **Vaadin console**.
 5. **Re-verify after changing the build.** `./mvnw clean verify` is the source of truth (it also enforces the 100% coverage gate) — don't report success without running it.
 6. **Keep this file true.** When a verified fact changes — test counts, tiers, local tooling, a dependency — update it in the same change, and delete superseded claims rather than leaving both. Editing this file is a self-modification and needs the user's explicit approval; if it is blocked, say so and ask rather than routing around it via another file.

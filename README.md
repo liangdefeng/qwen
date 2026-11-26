@@ -31,48 +31,75 @@ Maven on first use.
 
 ## Build and run
 
+Two independently deployable applications live in one Maven reactor. They share no code:
+
+| Module | What it is | Default port |
+| ------ | ---------- | ------------ |
+| `api`  | JPA models over REST, stateless HTTP Basic. No Vaadin, no UI. | 8080 |
+| `ui`   | Vaadin Flow console. No database, no JPA — a pure HTTP client of `api`. | 8081 |
+
 ```bash
-./mvnw spring-boot:run                                        # run the API
-./mvnw spring-boot:run -Dspring-boot.run.profiles=local       # run with SQL logging
-./mvnw test                                                   # run the 158 tests
-./mvnw test -Dtest=ProductApiTest                             # run a single test class
-./mvnw clean package -DskipTests                              # build target/data-model-api-0.0.1-SNAPSHOT.jar
-./mvnw clean verify                                           # full build with tests + 100% coverage gate
-java -jar target/data-model-api-0.0.1-SNAPSHOT.jar
+./mvnw clean verify                                           # build both: tests + 100% coverage gate, per module
+./mvnw test                                                   # 195 api tests + 27 ui tests
+./mvnw -pl api test -Dtest=ProductApiTest                     # run a single test class
+./mvnw clean package -DskipTests                              # api/target/api-*.jar and ui/target/ui-*.jar
+
+# Run the API (on 8081 here, because 8080 is taken — see below)
+./mvnw -pl api spring-boot:run -Dspring-boot.run.arguments=--server.port=8081
+./mvnw -pl api spring-boot:run -Dspring-boot.run.profiles=local   # same, with SQL logging
+
+# Run the console, pointed at wherever the API actually is
+./mvnw -pl ui spring-boot:run \
+    -Dspring-boot.run.arguments="--server.port=8082 --app.api.base-url=http://localhost:8081"
+
+java -jar api/target/api-0.0.1-SNAPSHOT.jar --server.port=8081
+java -jar ui/target/ui-0.0.1-SNAPSHOT.jar --server.port=8082 --app.api.base-url=http://localhost:8081
 ```
 
-> **Port 8080 is already taken on this machine** by an unrelated Tomcat service. Run on another
-> port with `./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.port=8081`, or
-> `java -jar target/*.jar --server.port=8081`.
+**Start `api` first.** The console has no user store of its own: it authenticates every login
+against `GET /api/me`, so it cannot log anyone in while the API is down.
 
-Configuration lives in `src/main/resources/application.yml`. The `local` profile
-(`application-local.yml`) only adds developer diagnostics — formatted SQL and `DEBUG` logging for
-`com.example.datamodel` — so the app is fully runnable with no profile at all.
+> **Port 8080 is already taken on this machine** by an unrelated Tomcat service. That is why the
+> examples above move the API to 8081 — and why the console then needs a matching
+> `--app.api.base-url`, since its default points at 8080.
 
-Request handling runs on **virtual threads** (`spring.threads.virtual.enabled=true`), which suits the
-blocking JDBC workload here. Verified by the request threads being named `tomcat-handler-N` rather
-than Tomcat's platform-thread `http-nio-<port>-exec-N`.
+Configuration lives in `api/src/main/resources/application.yml` and
+`ui/src/main/resources/application.yml`. The `local` profile (`application-local.yml`) only adds
+developer diagnostics — formatted SQL and `DEBUG` logging for `com.example.datamodel` — so the API is
+fully runnable with no profile at all.
 
-The database is in-memory H2: the schema is generated from the entity annotations on every start
-(`ddl-auto=create-drop`) and re-seeded from `src/main/resources/data.sql`, giving 3 categories,
-7 products, 10 permissions, 3 roles and 3 users to work with immediately. Nothing survives a
-restart. To keep data between runs, point `spring.datasource.url` at `jdbc:h2:file:./data/datamodel`;
-for a real database, change that URL and add the matching driver dependency.
+Request handling runs on **virtual threads** (`spring.threads.virtual.enabled=true`) in both modules,
+which suits the blocking JDBC workload in `api` and the blocking HTTP calls in `ui`. Verified by the
+request threads being named `tomcat-handler-N` rather than Tomcat's platform-thread
+`http-nio-<port>-exec-N`.
+
+The API's database is in-memory H2: the schema is generated from the entity annotations on every
+start (`ddl-auto=create-drop`) and re-seeded from `api/src/main/resources/data.sql`, giving
+3 categories, 7 products, 12 permissions, 3 roles, 3 groups and 4 users to work with immediately.
+Nothing survives a restart. To keep data between runs, point `spring.datasource.url` at
+`jdbc:h2:file:./data/datamodel`; for a real database, change that URL and add the matching driver
+dependency.
 
 ### Development accounts
 
-`data.sql` seeds three accounts so the API is usable straight after startup. **Rotate or delete them
-before this configuration reaches anywhere that matters** — the hashes are committed, and so is the
-plaintext they correspond to.
+`data.sql` seeds four accounts. **Rotate or delete them before this configuration reaches anywhere
+that matters** — the hashes are committed, and so is the plaintext they correspond to.
 
-| Username | Password           | Role               | Can do |
-| -------- | ------------------ | ------------------ | ------ |
-| `admin`  | `admin-password`   | `ADMIN`            | everything, including user and role administration |
-| `editor` | `editor-password`  | `CATALOGUE_EDITOR` | read and write categories and products |
-| `viewer` | `viewer-password`  | `READER`           | read categories and products only |
+| Username     | Password              | Role               | Can do |
+| ------------ | --------------------- | ------------------ | ------ |
+| `admin`      | `admin-password`      | `ADMIN`            | everything, including user and role administration |
+| `editor`     | `editor-password`     | `CATALOGUE_EDITOR` | read and write categories and products |
+| `viewer`     | `viewer-password`     | `READER`           | read categories and products only |
+| `ui-service` | `ui-service-password` | `ADMIN`            | **not a person** — the account the console uses for its data calls |
+
+Log in to the console with any of the three human accounts. It verifies the password against the API
+and then discards it, so no plaintext is ever held in the session; the data calls that follow go out
+as `ui-service`. That is why `@RolesAllowed` on each view is what actually decides what a logged-in
+user may open — the API only ever sees the service account.
 
 ```bash
 curl -s -u viewer:viewer-password http://localhost:8081/api/products   # 200
+curl -s -u viewer:viewer-password http://localhost:8081/api/me         # 200, your own authorities
 curl -s -u viewer:viewer-password -X POST http://localhost:8081/api/products \
      -H 'Content-Type: application/json' -d '{...}'                    # 403
 ```
@@ -196,8 +223,11 @@ Duplicate permissions collapse. `SecurityConfig` then requires a specific permis
 | any other `/api/permissions/**` | `permission:write` |
 | `GET /api/roles`, `GET /api/roles/{id}` | `role:read` |
 | any other `/api/roles/**` | `role:write` |
+| `GET /api/groups`, `GET /api/groups/{id}` | `group:read` |
+| any other `/api/groups/**` | `group:write` |
 | `GET /api/users`, `GET /api/users/{id}` | `user:read` |
 | any other `/api/users/**` | `user:write` |
+| `GET /api/me` | none — authenticated only, so any caller can discover their own authorities |
 | `/h2-console/**` | none (`permitAll`) |
 | anything else | authenticated |
 
@@ -257,6 +287,25 @@ chain with an empty body, not from `ApiExceptionHandler` — see [Notes](#notes)
 | POST   | `/api/permissions`    | 201     | |
 | PUT    | `/api/permissions/{id}`| 200    | |
 | DELETE | `/api/permissions/{id}`| 204    | 409 if roles still grant it |
+
+### Groups
+
+| Method | Path              | Success | Notes |
+| ------ | ----------------- | ------- | ----- |
+| GET    | `/api/groups`     | 200     | paged, sorted by `name` by default; optional `?search=` |
+| GET    | `/api/groups/{id}`| 200     | |
+| POST   | `/api/groups`     | 201     | `roleIds` required (may be empty) |
+| PUT    | `/api/groups/{id}`| 200     | replaces the whole role set |
+| DELETE | `/api/groups/{id}`| 204     | unlinks its roles; never deletes them |
+
+### Me
+
+| Method | Path        | Success | Notes |
+| ------ | ----------- | ------- | ----- |
+| GET    | `/api/me`   | 200     | the caller's username and authorities; authentication required, no permission |
+
+`/api/me` exists for the console, which has no database and so cannot look a user up. It is also a
+convenient `curl -u viewer:viewer-password …/api/me` sanity check on what any account can actually do.
 
 Request bodies:
 
@@ -349,86 +398,99 @@ this change silently half-does.
 ## Project layout
 
 ```
-src/main/java/com/example/datamodel/
-├── DataModelApiApplication.java
-├── api/                  # cross-cutting web concerns
-│   ├── ApiExceptionHandler.java
-│   ├── ConflictException.java
-│   └── NotFoundException.java
-├── persistence/          # cross-cutting JPA concerns
-│   ├── AbstractEntity.java          @MappedSuperclass: id + identity generation
-│   └── AbstractAuditedEntity.java   @MappedSuperclass: createdAt/updatedAt + @PrePersist/@PreUpdate
-├── category/             # one package per aggregate
-│   ├── Category.java         entity
-│   ├── CategoryRepository.java
-│   ├── CategoryService.java
-│   ├── CategoryController.java
-│   ├── CategoryRequest.java   validated request record
-│   └── CategoryResponse.java  response record
-├── product/              # same six-part shape
-├── permission/           # same six-part shape
-├── role/                 # same six-part shape; owns role_permissions
-├── user/                 # same shape, split request DTOs (create requires a password)
-│   ├── User.java
-│   ├── UserRepository.java
-│   ├── UserService.java       BCrypt hashing happens here
-│   ├── UserController.java
-│   ├── UserCreateRequest.java
-│   ├── UserUpdateRequest.java
-│   └── UserResponse.java      no password field
-└── security/
-    ├── SecurityConfig.java             filter chain, URL → permission matrix, PasswordEncoder
-    ├── DatabaseUserDetailsService.java loads a user by username for authentication
-    └── SecurityUser.java               User ↔ Spring Security UserDetails adapter
+pom.xml                   # parent: packaging=pom, modules api + ui, shared plugin config
+│
+├── api/                  # REST application — JPA, security, no Vaadin
+│   └── src/main/java/com/example/datamodel/
+│       ├── DataModelApiApplication.java
+│       ├── api/              # cross-cutting web concerns
+│       │   ├── ApiExceptionHandler.java
+│       │   ├── ConflictException.java
+│       │   ├── NotFoundException.java
+│       │   └── Search.java           shared LIKE-pattern helper (an interface: a utility
+│       │                             class would get a private ctor JaCoCo counts as uncoverable)
+│       ├── persistence/      # cross-cutting JPA concerns
+│       │   ├── AbstractEntity.java          @MappedSuperclass: id + identity generation
+│       │   └── AbstractAuditedEntity.java   @MappedSuperclass: createdAt/updatedAt + callbacks
+│       ├── category/         # one package per aggregate
+│       │   ├── Category.java         entity
+│       │   ├── CategoryRepository.java
+│       │   ├── CategoryService.java
+│       │   ├── CategoryController.java
+│       │   ├── CategoryRequest.java   validated request record
+│       │   └── CategoryResponse.java  response record
+│       ├── product/          # same six-part shape
+│       ├── permission/       # same six-part shape
+│       ├── role/             # same shape; owns role_permissions, plus RoleResolver
+│       ├── group/            # same shape; owns group_roles
+│       ├── user/             # same shape, split request DTOs (create requires a password)
+│       │   ├── User.java
+│       │   ├── UserRepository.java
+│       │   ├── UserService.java       BCrypt hashing happens here
+│       │   ├── UserController.java
+│       │   ├── UserCreateRequest.java
+│       │   ├── UserUpdateRequest.java
+│       │   └── UserResponse.java      no password field
+│       ├── me/               # GET /api/me — who am I, and what may I do
+│       │   ├── MeController.java
+│       │   └── MeResponse.java
+│       └── security/
+│           ├── SecurityConfig.java             single chain: URL → permission matrix, PasswordEncoder
+│           ├── DatabaseUserDetailsService.java loads a user by username for authentication
+│           └── SecurityUser.java               User ↔ Spring Security UserDetails adapter
+│
+│   src/main/resources/  application.yml, application-local.yml, data.sql
+│   src/test/resources/  application-test.yml   # 'test' profile: skips seed data
+│
+└── ui/                   # Vaadin Flow console — no database, no JPA, HTTP client only
+    └── src/main/java/com/example/datamodel/ui/
+        ├── UiApplication.java
+        ├── HomeView.java  LoginView.java  MainLayout.java
+        ├── CrudView.java         # searchable grid + toolbar + create/edit dialog + delete confirm
+        ├── CategoryView.java     # the first concrete screen; @RolesAllowed("ADMIN")
+        ├── api/                  # the only path to the REST API
+        │   ├── ApiClient.java        RestClient wrapper: Basic auth, paging, error mapping
+        │   ├── ApiProperties.java    app.api.* — base URL and service account
+        │   ├── ApiPage.java          the {"content":[…],"page":{…}} envelope
+        │   ├── ApiCallException.java carries the API's problem detail
+        │   └── UiClientConfig.java   RestClient.Builder bean (Boot 4 does not auto-configure one)
+        ├── dto/                  # this module's OWN copies of the wire records
+        │   ├── CategoryRequest.java  CategoryResponse.java  MeResponse.java
+        └── security/
+            ├── UiSecurityConfig.java          one session-based chain, Vaadin login view
+            └── ApiAuthenticationProvider.java verifies credentials against GET /api/me
 
-src/main/resources/
-├── application.yml       # base configuration, runnable with no profile
-├── application-local.yml # 'local' profile: SQL logging + DEBUG for this package
-└── data.sql              # development seed data, including the three accounts
-
-src/test/java/com/example/datamodel/
-├── DataModelApiApplicationTests.java    2  context smoke test + main() bootstrap
-├── PostgresApiIntegrationTest.java      6  Testcontainers + PostgreSQL; auto-skipped with no runtime
-├── category/CategoryServiceTest.java   11  Mockito unit tests, no Spring context
-├── category/CategoryApiTest.java       11  MockMvc API tests
-├── product/ProductServiceTest.java     14  Mockito unit tests, no Spring context
-├── product/ProductApiTest.java         10  MockMvc API tests
-├── product/ProductRepositoryTest.java   5  @DataJpaTest slice tests
-├── permission/PermissionServiceTest.java 11 Mockito unit tests
-├── permission/PermissionApiTest.java   12  MockMvc API tests
-├── role/RoleServiceTest.java           13  Mockito unit tests
-├── role/RoleApiTest.java               14  MockMvc API tests
-├── user/UserServiceTest.java           13  Mockito unit tests, incl. hashing delegation
-├── user/UserApiTest.java               18  MockMvc API tests, incl. hash-never-leaks
-├── user/UserRepositoryTest.java         6  @DataJpaTest: timestamps + @EntityGraph
-└── security/SecurityApiTest.java       12  401/403 matrix, HTTP Basic, authority derivation
-
-src/test/resources/
-└── application-test.yml  # 'test' profile: skips seed data
+    src/main/resources/  application.yml        # server.port 8081, app.api.base-url
+    src/main/frontend/generated/                 # Vaadin's own bundle — generated, gitignored
 ```
 
-Each layer has one job: controllers translate HTTP, services own transactions and business rules,
-repositories own queries, and records carry data across the boundary. Entities never leave the
+`ui` does **not** depend on `api`. Sharing the jar would put Hibernate and the entities on the
+console's classpath, which is what running separately is meant to avoid; the price is that `ui/dto`
+duplicates the wire records and the two must be kept in step by hand.
+
+Each layer in `api` has one job: controllers translate HTTP, services own transactions and business
+rules, repositories own queries, and records carry data across the boundary. Entities never leave the
 service layer — they are mapped to response records inside the transaction, which is what makes
 `spring.jpa.open-in-view=false` safe.
 
 ## Tests
 
-158 tests in four tiers:
+222 tests across the two modules — **195 in `api`, 27 in `ui`** — in six tiers:
 
 - **Service unit tests** (`CategoryServiceTest`, `ProductServiceTest`, `PermissionServiceTest`,
-  `RoleServiceTest`, `UserServiceTest`) — plain Mockito, no Spring context, so they run in well
-  under a second and pin down business rules: not-found and conflict paths, the category lookup
-  being skipped when `categoryId` is unchanged, the flush that makes a foreign-key violation surface
-  as a 409, that an unknown role or permission id leaves the entity untouched, that `UserService`
-  delegates hashing to `PasswordEncoder` rather than doing it itself, and that omitting a password on
-  update preserves the stored hash. Named `shouldExpectedBehavior_whenCondition`.
+  `RoleServiceTest`, `RoleResolverTest`, `GroupServiceTest`, `UserServiceTest`) — plain Mockito, no
+  Spring context, so they run in well under a second and pin down business rules: not-found and
+  conflict paths, the category lookup being skipped when `categoryId` is unchanged, the flush that
+  makes a foreign-key violation surface as a 409, that an unknown role or permission id leaves the
+  entity untouched, that `UserService` delegates hashing to `PasswordEncoder` rather than doing it
+  itself, and that omitting a password on update preserves the stored hash. Named
+  `shouldExpectedBehavior_whenCondition`.
 - **API tests** (`CategoryApiTest`, `ProductApiTest`, `PermissionApiTest`, `RoleApiTest`,
-  `UserApiTest`) — `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`, asserting real
-  HTTP status codes, `Location` headers, `PagedModel` JSON shape and RFC 9457 error bodies. Each
-  carries a class-level `@WithMockUser` granting only the authorities it needs, so the security
-  filter chain stays **active** rather than being switched off. `UserApiTest` also asserts the
-  response contains no password field and no BCrypt hash.
+  `GroupApiTest`, `UserApiTest`) — `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`,
+  asserting real HTTP status codes, `Location` headers, `PagedModel` JSON shape, the `?search=`
+  filter and RFC 9457 error bodies. Each carries a class-level `@WithMockUser` granting only the
+  authorities it needs, so the security filter chain stays **active** rather than being switched off.
+  `UserApiTest` also asserts the response contains no password field and no BCrypt hash.
 - **Repository slice tests** (`ProductRepositoryTest`, `UserRepositoryTest`) — `@DataJpaTest` against
   an embedded database, covering the derived queries, paging, the `@PrePersist`/`@PreUpdate`
   timestamp callbacks, and — via `Hibernate.isInitialized` — that the `@EntityGraph` declarations
@@ -440,10 +502,20 @@ service layer — they are mapped to response records inside the transaction, wh
 - **Containerized integration test** (`PostgresApiIntegrationTest`) — runs the whole API against a
   real PostgreSQL started by Testcontainers (`@ServiceConnection`), proving the JPA mapping,
   identity generation and foreign-key behaviour hold on a production-class database rather than only
-  on H2. That includes the generated DDL for both many-to-many join tables: one test round-trips
-  `user → user_roles → role → role_permissions → permission` and then authenticates through it.
+  on H2. That includes the generated DDL for all three many-to-many join tables: one test round-trips
+  `user → user_roles → role → role_permissions → permission` and `group → group_roles → role`, then
+  authenticates through it.
   Guarded by `@EnabledIf`, so it is **skipped, not failed**, when no container runtime is
   reachable — the build stays green either way.
+- **UI client tests** (`ApiClientTest`, `ApiAuthenticationProviderTest`) — `MockRestServiceServer`
+  and Mockito, no Spring context. They pin down what actually goes over the wire: the `Authorization`
+  header, the `search` query parameter, request bodies, the paged envelope, and that a rejected login
+  yields `BadCredentialsException` while retaining no plaintext password.
+- **UI view tests** (`CategoryViewTest`, `HomeViewTest`, `LoginViewTest`, `MainLayoutTest`,
+  `UiApplicationTests`) — Karibu Testing drives the views inside a mocked Vaadin session, so grids,
+  dialogs, search and both API-failure paths are covered **without a browser or a frontend build**.
+  This is what makes 100% coverage of Vaadin views reachable at all; see [Coverage](#coverage) for
+  the two constraints it imposes on how a view may be written.
 
 Tests activate the `test` profile, which sets `spring.sql.init.mode=never` so each test starts from
 an empty database and creates only the rows it asserts on.
@@ -464,11 +536,12 @@ method and class counters:
 ./mvnw test       # runs the tests and writes the report without enforcing
 ```
 
-The HTML report lands in `target/site/jacoco/index.html`. Current status: **100% on every counter,
-zero missed** (1982 instructions, 52 branches, 412 lines, 175 methods, 35 classes). Nothing is
-excluded — including `DataModelApiApplication.main`, which
-`shouldBootstrapApplication_whenMainIsInvoked` exercises on an isolated in-memory database with no
-web server so it cannot disturb the other test contexts.
+Each module reports to `<module>/target/site/jacoco/index.html` and the gate is applied **per
+module**, so neither application can hide behind the other's coverage. Current status: **100% on
+every counter, zero missed, in both** — `api` 2337 instructions / 60 branches / 44 classes, `ui` 873
+instructions / 10 branches / 18 classes. Nothing is excluded — including `DataModelApiApplication.main`
+and `UiApplication.main`, which each module's `shouldBootstrapApplication_whenMainIsInvoked`
+exercises on a non-web context so it cannot disturb the other test contexts.
 
 Two JaCoCo behaviours make this gate easier to hold than it looks:
 
@@ -483,9 +556,9 @@ Two JaCoCo behaviours make this gate easier to hold than it looks:
   testable without conjuring a non-empty stream.
 
 The gate does **not** depend on the container tier: the H2-backed tiers reach 100% on their own, so
-`./mvnw clean verify` passes identically with the PostgreSQL tests running (158 run, 0 skipped) and
-with them skipped for want of a runtime (152 run, 6 skipped) — same counters either way. Verified
-both ways.
+`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (195 run,
+0 skipped) and with them skipped for want of a runtime (195 run, 6 skipped) — same counters either
+way, 2337/2337 instructions. Verified both ways.
 
 ### Static analysis (SonarQube)
 
@@ -535,6 +608,39 @@ Two things were changed to reach this, both real improvements rather than metric
 > project's first analysis there is no baseline, so every `new_*` condition reads 0 and the gate
 > passes trivially. The table above is the *overall* codebase, which is the stricter reading — the
 > project would also pass a gate configured to score the whole codebase.
+
+## Vaadin console (`ui`)
+
+A server-side **Vaadin Flow 25.3.6** application: every screen is Java, and no JavaScript or
+TypeScript is written here. Vaadin's `prepare-frontend` serves the standard component set from its
+**precompiled bundle**, so the build triggers **no Node, npm or Vite** step — verified by the absence
+of `node_modules` and of any downloaded toolchain in `~/.vaadin` after a full build. The ~400 files
+Vaadin writes to `ui/src/main/frontend/generated/` are its own client-side resources (Vaadin 25 does
+bundle React for its router outlet); they are gitignored and excluded from the Sonar scan.
+
+`CrudView` carries everything the model screens share — a searchable grid, a toolbar, one dialog for
+create and edit, and a delete confirmation — and each concrete view supplies only its columns, its
+identity and its form. `CategoryView` is the first; Product, User, Role, Permission and Group follow
+the same pattern.
+
+Two constraints shape `CrudView`, both because of the 100% coverage gate:
+
+- Columns are declared with **method references** (`CategoryResponse::name`), which compile to a
+  direct method handle and so add no synthetic method for JaCoCo to require a test for. Lambdas would.
+- Row actions live on the **toolbar**, not in a per-row `ComponentRenderer`, whose lambda only runs
+  when a real browser renders the row. Dialog buttons sit in the dialog *body* rather than its footer,
+  because the footer is not a `Component` parent and is invisible to a headless component-tree walk.
+
+Access is `@RolesAllowed` per view, and that is load-bearing rather than decorative: data calls go out
+under the shared `ui-service` account, so the annotation is the only thing distinguishing one
+logged-in user from another. Vaadin 25 uses the `jakarta.annotation.security` annotations — its own
+`@PermitAll`/`@RolesAllowed` were removed — and it has no `VaadinWebSecurity`; the replacement is
+`http.with(VaadinSecurityConfigurer.vaadin(), v -> v.loginView(LoginView.class))`.
+
+> **Not yet verified:** that `@RolesAllowed` actually denies a `READER` at runtime. Vaadin serves the
+> same bootstrap HTML to every authenticated caller and applies navigation access control during the
+> UIDL round-trip, so `curl` cannot observe the denial. It needs a Karibu test that logs in a
+> READER-only principal with `MockVaadin.login(...)`.
 
 ## Notes
 
