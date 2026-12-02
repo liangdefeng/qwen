@@ -212,23 +212,34 @@ gitignored.
 A local server runs fine under Podman: `podman run -d --name sonarqube -p 9000:9000
 docker.io/library/sonarqube:community`. No separate database is needed (embedded H2 suffices), and
 `vm.max_map_count` here is already 1048576, well past the 262144 Elasticsearch wants — so no root
-sysctl change. First boot takes ~100s; then change the `admin`/`admin` password via
-`/api/users/change_password` and mint a token via `/api/user_tokens/generate`.
+sysctl change. First boot took ~210s to reach `UP` when the container was recreated on 2026-12-02;
+then change the `admin`/`admin` password via `/api/users/change_password` and mint a token via
+`/api/user_tokens/generate`.
 
-Last scan (Community Build 26.11): reliability, security, maintainability and security-review
-ratings all **A**; 0 bugs, 0 vulnerabilities, 0 code smells, 0 hotspots; 100% coverage; **2.7%**
-duplication against a 3% threshold; 0 open issues.
+Last scan (Community Build 26.11.0.134175, 2026-12-02, after the 4.1.3 bump): reliability,
+maintainability and security-review ratings **A**, security rating **D**; 0 bugs, **1 vulnerability**,
+0 code smells, 0 hotspots; 100% coverage; duplication **2.3%** overall (`api` 3.2%, `ui` 0.0%);
+**1 open issue**.
 
-- **One finding is Accepted, not fixed:** `java:S4502` on `csrf(AbstractHttpConfigurer::disable)`.
-  CSRF defends ambient authority — a session cookie a browser replays automatically on a forged
-  cross-site request. This API is `STATELESS` with HTTP Basic and sets no cookie, so a cross-site
-  request carries nothing to forge. The justification is in a comment above the call **and** on the
-  SonarQube issue. Revisit it the moment cookie- or session-based auth is introduced.
+- **The one open issue is `java:S4502`** on `csrf(AbstractHttpConfigurer::disable)`, at
+  `SecurityConfig.java:42`, severity CRITICAL and typed `VULNERABILITY` — a single open instance is
+  what drops the security rating to D. CSRF defends ambient authority — a session cookie a browser
+  replays automatically on a forged cross-site request. This API is `STATELESS` with HTTP Basic and
+  sets no cookie, so a cross-site request carries nothing to forge. Revisit it the moment cookie- or
+  session-based auth is introduced.
+- **It is no longer Accepted on the server, and that is a state change, not a code regression.** It
+  used to be Accepted, and that marking is what kept it out of the counts and held the rating at A.
+  The marking lived in the previous container's embedded database; the container was deleted and
+  recreated on 2026-12-02, so the acceptance is gone. The justification now survives **only** as the
+  code comment above the call. The old data volume is still on disk, orphaned and unattached, so
+  re-accepting the issue restores the prior state — `podman rm` *without* `-v` leaves anonymous
+  volumes behind, which is what made this recoverable.
 - **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first: it
   breaks every non-browser client and all 222 tests.
 - **The default "Sonar way" gate scores *new code* only.** On a first analysis there is no baseline,
   so every `new_*` condition reads 0 and the gate returns `OK` trivially — the badge proves nothing
-  on its own. Read the overall measures.
+  on its own. Read the overall measures. Confirmed live on 2026-12-02: recreating the container made
+  that scan a first analysis, and the gate returned `OK` while the overall security rating was D.
 - Duplication here was **entirely JPA entity boilerplate**, never the CRUD services that look
   similar. Check `/api/measures/search` per file before refactoring: the controllers and services
   that share a shape do not trip the 100-token CPD threshold, and inventing an abstraction for them
