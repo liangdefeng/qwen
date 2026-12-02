@@ -441,9 +441,10 @@ call and on the SonarQube issue.
 replays automatically on a forged cross-site request. This API is `STATELESS`, sets no cookie, and
 every request carries its own Basic credentials that an attacker's cross-site request cannot supply.
 There is nothing for a token to protect, and adding one would impose a handshake on every client.
-Re-enabling CSRF without changing the authentication model breaks every non-browser client and all 222
-tests. **The justification expires the moment cookie- or session-based authentication is introduced on
-the API.**
+Re-enabling CSRF without changing the authentication model was measured on 2026-12-02: it fails
+**63 of 195 `api` tests**, every one a 403 where a success or a specific error was expected, and it
+would also break the console's write path, whose `ApiClient` sends no CSRF token. **The justification
+expires the moment cookie- or session-based authentication is introduced on the API.**
 
 **Alternatives.** Re-enable CSRF (rejected: see above). Mark it "won't fix" silently (rejected: an
 unexplained accepted security finding is indistinguishable from an overlooked one).

@@ -2,16 +2,16 @@
 
 ## 8.1 Numbers
 
-Verified by `./mvnw clean verify` on this worktree: **BUILD SUCCESS**, 222 tests, 0 failures,
+Verified by `./mvnw clean verify` on this worktree: **BUILD SUCCESS**, 223 tests, 0 failures,
 0 errors, 0 skipped, and `All coverage checks have been met` in both modules.
 
 | Module | Tests | Instructions | Branches | Lines | Methods | Classes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `api` | 195 | 2337 / 2337 | 60 / 60 | 486 / 486 | 206 / 206 | 44 / 44 |
-| `ui` | 27 | 873 / 873 | 10 / 10 | 161 / 161 | 51 / 51 | 18 / 18 |
-| **Total** | **222** | **100%** | **100%** | **100%** | **100%** | **100%** |
+| `ui` | 28 | 884 / 884 | 12 / 12 | 167 / 167 | 52 / 52 | 18 / 18 |
+| **Total** | **223** | **100%** | **100%** | **100%** | **100%** | **100%** |
 
-Complexity counters are also 100% (236/236 and 56/56) though the gate does not require them.
+Complexity counters are also 100% (236/236 and 58/58) though the gate does not require them.
 HTML reports land in `<module>/target/site/jacoco/index.html`.
 
 ## 8.2 The `api` tiers
@@ -48,7 +48,7 @@ Each tier is chosen for what only it can prove:
 | Tier | Count | Harness | Classes |
 | --- | --- | --- | --- |
 | Client | 10 | `MockRestServiceServer` and Mockito, no Spring context | `ApiClientTest` 7, `ApiAuthenticationProviderTest` 3 |
-| View | 15 | **Karibu Testing** in a mocked Vaadin session | `CategoryViewTest` 12, `HomeViewTest` 1, `LoginViewTest` 1, `MainLayoutTest` 1 |
+| View | 16 | **Karibu Testing** in a mocked Vaadin session | `CategoryViewTest` 13, `HomeViewTest` 1, `LoginViewTest` 1, `MainLayoutTest` 1 |
 | Context | 2 | `@SpringBootTest` smoke + `main()` probe | `UiApplicationTests` |
 
 `ApiClientTest` asserts **what actually goes over the wire** — the `Authorization` header, whether the

@@ -55,7 +55,7 @@ public abstract class CrudView<T> extends VerticalLayout {
 		this.search.addValueChangeListener((event) -> refresh());
 
 		this.newButton.addClickListener((event) -> openEditor(null));
-		this.editButton.addClickListener((event) -> openEditor(this.grid.asSingleSelect().getValue()));
+		this.editButton.addClickListener((event) -> editSelected());
 		this.deleteButton.addClickListener((event) -> confirmDelete());
 
 		this.grid.setSelectionMode(Grid.SelectionMode.SINGLE);
@@ -119,6 +119,18 @@ public abstract class CrudView<T> extends VerticalLayout {
 		// its children are invisible to a headless component-tree walk, which is how these are tested.
 		dialog.add(new HorizontalLayout(cancel, save));
 		dialog.open();
+	}
+
+	// Mirrors the guard in confirmDelete(). Without it, Edit with no selection passes null to
+	// openEditor, which reads null as "create" - so the click would silently POST a new row
+	// instead of updating one.
+	private void editSelected() {
+		T selected = this.grid.asSingleSelect().getValue();
+		if (selected == null) {
+			Notification.show("Select a row to edit.");
+			return;
+		}
+		openEditor(selected);
 	}
 
 	private void confirmDelete() {

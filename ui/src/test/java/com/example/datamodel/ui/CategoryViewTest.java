@@ -152,6 +152,17 @@ class CategoryViewTest {
 	}
 
 	@Test
+	void doesNothingWhenEditIsClickedWithoutASelection() {
+		_click(toolbar("Edit"));
+
+		// The hazard the guard closes: openEditor(null) is the *create* path, so an unguarded Edit
+		// click would open a "New" dialog and POST a row instead of updating one.
+		_assertNoDialogs();
+		then(this.api).should(never()).create(any(), any(), any());
+		then(this.api).should(never()).update(any(), any(), any(), any());
+	}
+
+	@Test
 	void closesTheEditorWithoutSavingWhenCancelled() {
 		_click(toolbar("New"));
 

@@ -23,7 +23,7 @@ Context file for Qwen Code sessions working in `/home/liangdf/qwen`.
 ## Build & Test Commands
 
 - **Compile & Package:** `./mvnw clean package -DskipTests` — produces `api/target/api-*.jar` and `ui/target/ui-*.jar`
-- **Run All Tests:** `./mvnw test` — **222 tests, all passing** (195 in `api`, 27 in `ui`)
+- **Run All Tests:** `./mvnw test` — **223 tests, all passing** (195 in `api`, 28 in `ui`)
 - **Run One Module:** `./mvnw -pl api test` or `./mvnw -pl ui test`
 - **Run Single Test Class:** `./mvnw -pl api test -Dtest=ProductApiTest`
 - **Tests + coverage gate:** `./mvnw verify` — runs both modules and **fails unless every counter is at 100% in each module separately**. This is the command to trust.
@@ -124,7 +124,7 @@ between requests.
 
 ## Testing Standards
 
-**222 tests across the two modules — 195 in `api`, 27 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
+**223 tests across the two modules — 195 in `api`, 28 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
 
 - **Unit Tests (62):** JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`) for service-layer logic **without loading the Spring context** — `CategoryServiceTest` (11), `ProductServiceTest` (14), `PermissionServiceTest` (11), `RoleServiceTest` (13), `UserServiceTest` (13). `PasswordEncoder` is a mock here, so these assert hashing is *delegated*, not re-implement BCrypt.
 - **API tests (65):** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional` with MockMvc — `CategoryApiTest` (11), `ProductApiTest` (10), `PermissionApiTest` (12), `RoleApiTest` (14), `UserApiTest` (18).
@@ -136,7 +136,7 @@ between requests.
 The `ui` tiers:
 
 - **Client tests:** `ApiClientTest` (7) uses `MockRestServiceServer` to assert what actually goes over the wire — the `Authorization` header, the `search` query parameter, request bodies, the paged envelope. `ApiAuthenticationProviderTest` (3) covers login success, rejection, and that the plaintext is not retained.
-- **View tests:** `CategoryViewTest` (12), `HomeViewTest`, `LoginViewTest`, `MainLayoutTest`, `UiApplicationTests` (2). Karibu Testing drives the views in a mocked Vaadin session, so grids, dialogs, search and both API-failure paths are covered **without a browser**. See **Vaadin console** below for the two constraints this imposes on how a view may be written.
+- **View tests:** `CategoryViewTest` (13), `HomeViewTest`, `LoginViewTest`, `MainLayoutTest`, `UiApplicationTests` (2). Karibu Testing drives the views in a mocked Vaadin session, so grids, dialogs, search and both API-failure paths are covered **without a browser**. See **Vaadin console** below for the two constraints this imposes on how a view may be written.
 - **Security in tests:** the API test classes carry a class-level `@WithMockUser` granting only the authorities they need. **Do not "fix" a 401 by adding `@AutoConfigureMockMvc(addFilters = false)`** — that switches the filter chain off and silently stops testing authorization. `SecurityApiTest` deliberately has no class-level mock user, because its whole purpose is the rejections.
 - **Naming:** `shouldExpectedBehavior_whenCondition` — applied to the Mockito unit tests, the container tier and `shouldBootstrapApplication_whenMainIsInvoked` (69 methods). **The other 89 API/repository/security/context tests still use descriptive names** (e.g. `createsCategoryAndReturns201WithLocation`); rename them when touching those files, or on request.
 - Tests activate the `test` profile (`@ActiveProfiles("test")`) → `src/test/resources/application-test.yml`.
@@ -149,7 +149,7 @@ and CLASS at BUNDLE level. `./mvnw verify` prints `All coverage checks have been
 report lands in `target/site/jacoco/index.html`.
 
 - **There are no exclusions.** Instead of excluding the bootstrap class, `shouldBootstrapApplication_whenMainIsInvoked` calls `main` with `--spring.main.web-application-type=none` and its own `jdbc:h2:mem:bootstrap-probe` database. That isolation matters — a second context running `create-drop` against the shared `datamodel` database would wipe the schema other test contexts are using.
-- **Current status:** **100% in both modules, zero missed** — `api` 2337/2337 instructions, 60/60 branches, 44/44 classes; `ui` 873/873 instructions, 10/10 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
+- **Current status:** **100% in both modules, zero missed** — `api` 2337/2337 instructions, 60/60 branches, 44/44 classes; `ui` 884/884 instructions, 12/12 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
 - **Keep it at 100%:** new code ships with its test in the same change. `./mvnw verify` is the gate.
 - **JaCoCo filters record accessors and generated `equals`/`hashCode`/`toString`** — verified by reading `jacoco.xml`, where a DTO record shows only `<init>` and its `from(...)`. Adding a record is therefore cheap. **Entity accessors are *not* filtered:** every getter and setter on an `@Entity` counts and must be reached by a test, so do not add a setter nothing calls. Repository interfaces are not counted at all (no code, and Spring Data's implementation is a runtime proxy).
 - **Lambdas count as separate synthetic methods.** `() -> notFound(id)` is covered only if some test takes that branch; a `stream().filter(x -> …)` predicate is covered only if the stream is non-empty. This is exactly why `RoleService.resolvePermissions` and `UserService.resolveRoles` are plain `for` loops rather than streams — their branches are reachable without conjuring a non-empty stream.

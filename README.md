@@ -40,7 +40,7 @@ Two independently deployable applications live in one Maven reactor. They share 
 
 ```bash
 ./mvnw clean verify                                           # build both: tests + 100% coverage gate, per module
-./mvnw test                                                   # 195 api tests + 27 ui tests
+./mvnw test                                                   # 195 api tests + 28 ui tests
 ./mvnw -pl api test -Dtest=ProductApiTest                     # run a single test class
 ./mvnw clean package -DskipTests                              # api/target/api-*.jar and ui/target/ui-*.jar
 
@@ -475,7 +475,7 @@ service layer — they are mapped to response records inside the transaction, wh
 
 ## Tests
 
-222 tests across the two modules — **195 in `api`, 27 in `ui`** — in six tiers:
+223 tests across the two modules — **195 in `api`, 28 in `ui`** — in six tiers:
 
 - **Service unit tests** (`CategoryServiceTest`, `ProductServiceTest`, `PermissionServiceTest`,
   `RoleServiceTest`, `RoleResolverTest`, `GroupServiceTest`, `UserServiceTest`) — plain Mockito, no
@@ -538,8 +538,8 @@ method and class counters:
 
 Each module reports to `<module>/target/site/jacoco/index.html` and the gate is applied **per
 module**, so neither application can hide behind the other's coverage. Current status: **100% on
-every counter, zero missed, in both** — `api` 2337 instructions / 60 branches / 44 classes, `ui` 873
-instructions / 10 branches / 18 classes. Nothing is excluded — including `DataModelApiApplication.main`
+every counter, zero missed, in both** — `api` 2337 instructions / 60 branches / 44 classes, `ui` 884
+instructions / 12 branches / 18 classes. Nothing is excluded — including `DataModelApiApplication.main`
 and `UiApplication.main`, which each module's `shouldBootstrapApplication_whenMainIsInvoked`
 exercises on a non-web context so it cannot disturb the other test contexts.
 
@@ -637,9 +637,11 @@ Vaadin writes to `ui/src/main/frontend/generated/` are its own client-side resou
 bundle React for its router outlet); they are gitignored and excluded from the Sonar scan.
 
 `CrudView` carries everything the model screens share — a searchable grid, a toolbar, one dialog for
-create and edit, and a delete confirmation — and each concrete view supplies only its columns, its
-identity and its form. `CategoryView` is the first; Product, User, Role, Permission and Group follow
-the same pattern.
+create and edit, a delete confirmation, and a "select a row first" guard on both Edit and Delete —
+and each concrete view supplies only its columns, its identity and its form. The Edit guard matters
+more than it looks: `openEditor(null)` *is* the create path, so without it an Edit click on an empty
+selection silently opens a "New" dialog and POSTs a row. `CategoryView` is the first; Product, User,
+Role, Permission and Group follow the same pattern.
 
 Two constraints shape `CrudView`, both because of the 100% coverage gate:
 

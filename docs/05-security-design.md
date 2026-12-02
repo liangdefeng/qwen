@@ -127,9 +127,12 @@ as well as in the source.
   anyone else; `SecurityConfig` must permit `/h2-console/**` itself, and because the console renders
   inside a frame, `frameOptions` must be `SAME_ORIGIN` rather than the default `DENY`.
 
-> **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first. It
-> breaks every non-browser client and all 222 tests. The reasoning above stops holding the moment
-> cookie- or session-based authentication is introduced on the API — revisit it then.
+> **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first.
+> Measured on 2026-12-02: it fails **63 of 195 `api` tests**, every one a 403 where a success or a
+> specific error was expected. It would also break the console's write path, because `ui`'s
+> `ApiClient` issues `post`/`put`/`delete` carrying no CSRF token — a break the `ui` tests cannot
+> catch, since they mock the API with `MockRestServiceServer`. The reasoning above stops holding the
+> moment cookie- or session-based authentication is introduced on the API — revisit it then.
 
 `/h2-console/**` being `permitAll` is acceptable for a local in-memory dev database and **must be
 removed before deploying**, ideally along with the `spring-boot-h2console` dependency.

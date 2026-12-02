@@ -39,7 +39,8 @@ deserialization failure, not a compile error.
 ## 7.2 `CrudView<T>` — the screen pattern
 
 Everything the model screens share lives in one abstract class. A concrete view supplies four things
-and gets a searchable grid, a toolbar, one dialog for create and edit, and a delete confirmation.
+and gets a searchable grid, a toolbar, one dialog for create and edit, a delete confirmation, and a
+"select a row first" guard on both Edit and Delete.
 
 ```java
 protected CrudView(ApiClient api, String path, Class<T> itemType, String heading)
@@ -75,7 +76,8 @@ listener.
 | --- | --- |
 | Typing in the search field | `addValueChangeListener` → `refresh()` on every change; no debounce |
 | New | Opens the dialog with an empty form, header "New" |
-| Edit | Opens the dialog pre-filled from the selected row, header "Edit <describe(row)>" |
+| Edit with no selection | `Notification("Select a row to edit.")`. This guard is load-bearing: `editorFor(null)` is the **create** path, so without it an Edit click on an empty selection opens a "New" dialog and Save POSTs a row nobody asked for |
+| Edit with a selection | Opens the dialog pre-filled from that row, header "Edit <describe(row)>" |
 | Save (create) | `api.create(path, request, itemType)` → close → `refresh()` |
 | Save (edit) | `api.update(path, idOf(existing), request, itemType)` → close → `refresh()` |
 | Save failing | **The dialog stays open** — a 400 or 409 means the form is still wrong and its values are worth keeping. A `Notification` shows the API's message. |

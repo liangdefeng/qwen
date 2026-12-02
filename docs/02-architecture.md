@@ -218,7 +218,7 @@ graph LR
 
 | Component | Role |
 | --- | --- |
-| `CrudView<T>` | The reusable screen: searchable grid, toolbar, one dialog shared by create and edit, delete confirmation. Subclasses supply columns, identity, description and form. |
+| `CrudView<T>` | The reusable screen: searchable grid, toolbar, one dialog shared by create and edit, delete confirmation, and a "select a row first" guard on both Edit and Delete. Subclasses supply columns, identity, description and form. |
 | `CategoryView` | The only concrete model screen so far. `@Route("categories")`, `@RolesAllowed("ADMIN")`. |
 | `MainLayout` | Navigation shell — a plain `RouterLayout`, not `AppLayout`, because there is no drawer machinery to justify or to cover. |
 | `ApiClient` | The single path to the REST API: base URL, default Basic header, one error→exception mapping, `findAll`/`create`/`update`/`delete`/`authenticate`. |
