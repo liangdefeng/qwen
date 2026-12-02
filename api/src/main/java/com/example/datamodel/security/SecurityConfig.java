@@ -44,7 +44,7 @@ public class SecurityConfig {
 			// The H2 console renders its UI inside a frame, which the default DENY policy blocks.
 			.headers((headers) -> headers.frameOptions((frame) -> frame.sameOrigin()))
 			.authorizeHttpRequests((requests) -> requests
-				// Boot registers no SecurityFilterChain of its own for the console in 4.1.2, so it
+				// Boot registers no SecurityFilterChain of its own for the console in 4.1.3, so it
 				// has to be opened here or the dev console stops working.
 				.requestMatchers("/h2-console/**")
 				.permitAll()

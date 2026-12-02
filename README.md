@@ -14,15 +14,15 @@ endpoint by the permission names a caller's roles grant. See [Access control](#a
 | Component        | Version            |
 | ---------------- | ------------------ |
 | Java             | 25 (built with `--release 25`) |
-| Spring Boot      | 4.1.2              |
-| Spring Framework | 7.0.10             |
-| Spring Security  | 7.1.2              |
-| Spring Data JPA  | 4.1.2              |
-| Hibernate        | 7.4.13.Final       |
-| Jackson          | 3.1.7              |
+| Spring Boot      | 4.1.3              |
+| Spring Framework | 7.0.11             |
+| Spring Security  | 7.1.3              |
+| Spring Data JPA  | 4.1.3              |
+| Hibernate        | 7.4.15.Final       |
+| Jackson          | 3.1.8              |
 | H2               | 2.4.240            |
 | PostgreSQL (tests) | 18-alpine, via Testcontainers 2.0.5 |
-| Tomcat (embedded)| 10.1.60            |
+| Tomcat (embedded)| 11.0.27            |
 | JUnit Jupiter    | 6.0.3              |
 | Maven            | 3.10.0 (via wrapper) |
 
@@ -105,7 +105,7 @@ curl -s -u viewer:viewer-password -X POST http://localhost:8081/api/products \
 ```
 
 The H2 web console is enabled at `/h2-console` (JDBC URL `jdbc:h2:mem:datamodel`, user `sa`, empty
-password). It is explicitly `permitAll` in `SecurityConfig`, because Boot 4.1.2 registers no
+password). It is explicitly `permitAll` in `SecurityConfig`, because Boot 4.1.3 registers no
 `SecurityFilterChain` of its own for the console; that exemption, plus disabled CSRF and
 `frameOptions(SAME_ORIGIN)`, is what keeps it working. Close it off before deploying.
 
@@ -611,10 +611,10 @@ Two things were changed to reach this, both real improvements rather than metric
 
 ## Vaadin console (`ui`)
 
-A server-side **Vaadin Flow 25.3.6** application: every screen is Java, and no JavaScript or
+A server-side **Vaadin Flow 25.3.7** application: every screen is Java, and no JavaScript or
 TypeScript is written here. Vaadin's `prepare-frontend` serves the standard component set from its
 **precompiled bundle**, so the build triggers **no Node, npm or Vite** step — verified by the absence
-of `node_modules` and of any downloaded toolchain in `~/.vaadin` after a full build. The ~400 files
+of `node_modules` and of any downloaded toolchain in `~/.vaadin` after a full build. The ~460 files
 Vaadin writes to `ui/src/main/frontend/generated/` are its own client-side resources (Vaadin 25 does
 bundle React for its router outlet); they are gitignored and excluded from the Sonar scan.
 

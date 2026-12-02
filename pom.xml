@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.2</version>
+		<version>4.1.3</version>
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.example</groupId>
@@ -37,14 +37,14 @@
 		<sonar.java.source>25</sonar.java.source>
 		<!-- Without this the scanner reports 0% coverage: it does not find the JaCoCo report by itself. -->
 		<sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
-		<!-- Vaadin's prepare-frontend writes ~400 generated JS/TS files here. They are framework
+		<!-- Vaadin's prepare-frontend writes ~460 generated JS/TS files here. They are framework
 		     output rather than source we author, so the scanner must not read or score them. -->
 		<sonar.exclusions>**/src/main/frontend/generated/**</sonar.exclusions>
 		<!-- Vaadin Flow. The starter depends on vaadin-core-internal (the free component set), not
 		     the commercial platform. vaadin-bom manages only com.vaadin artifacts, so it cannot
 		     override the Spring Boot versions coming from the parent. -->
-		<vaadin.version>25.3.6</vaadin.version>
-		<karibu.version>2.7.3</karibu.version>
+		<vaadin.version>25.3.7</vaadin.version>
+		<karibu.version>2.8.0</karibu.version>
 	</properties>
 
 	<dependencyManagement>

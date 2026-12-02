@@ -9,13 +9,13 @@ Context file for Qwen Code sessions working in `/home/liangdf/qwen`.
 # Project Context & Tech Stack
 
 - **Language:** Java 25 (LTS) — compiled with `--release 25` (OpenJDK 25.0.5 here, `JAVA_HOME` unset). Records and text blocks are used idiomatically. JPA entities must stay ordinary mutable classes with a no-arg constructor; they cannot be records.
-- **Framework:** Spring Boot **4.1.2** (Spring Framework 7.0.10) with Spring Web MVC, Spring Data JPA 4.1.2, Hibernate 7.4.13.Final and Jakarta Bean Validation.
-- **Security:** **Spring Security 7.1.2** via `spring-boot-starter-security`. Stateless HTTP Basic against BCrypt hashes in the `users` table, authorized per endpoint by permission name. See **Access control** below.
+- **Framework:** Spring Boot **4.1.3** (Spring Framework 7.0.11) with Spring Web MVC, Spring Data JPA 4.1.3, Hibernate 7.4.15.Final and Jakarta Bean Validation.
+- **Security:** **Spring Security 7.1.3** via `spring-boot-starter-security`. Stateless HTTP Basic against BCrypt hashes in the `users` table, authorized per endpoint by permission name. See **Access control** below.
 - **Modules:** the reactor is **two independently deployable Spring Boot applications** — `api` (JPA models over REST, stateless Basic, no Vaadin) and `ui` (Vaadin Flow console, no database). They **share no code**: `ui` deliberately does not depend on the `api` jar, because that would put Hibernate and the entities on the console's classpath. The price is that `ui/dto` holds its own copies of the wire records, kept in step by hand.
-- **UI:** **Vaadin Flow 25.3.6**, server-side Java only — no JS/TS is authored and **no Node, npm or Vite build is triggered** (`prepare-frontend` uses Vaadin's precompiled bundle; verified by the absence of `node_modules` and of any downloaded toolchain in `~/.vaadin`). Karibu Testing 2.7.3 drives the views headlessly so they can be covered. Vaadin 25 has **no `VaadinWebSecurity`** — use `http.with(VaadinSecurityConfigurer.vaadin(), v -> v.loginView(X.class))` — and its own `@PermitAll`/`@RolesAllowed` are gone in favour of `jakarta.annotation.security`.
+- **UI:** **Vaadin Flow 25.3.7**, server-side Java only — no JS/TS is authored and **no Node, npm or Vite build is triggered** (`prepare-frontend` uses Vaadin's precompiled bundle; verified by the absence of `node_modules` and of any downloaded toolchain in `~/.vaadin`). Karibu Testing 2.8.0 drives the views headlessly so they can be covered. Vaadin 25 has **no `VaadinWebSecurity`** — use `http.with(VaadinSecurityConfigurer.vaadin(), v -> v.loginView(X.class))` — and its own `@PermitAll`/`@RolesAllowed` are gone in favour of `jakarta.annotation.security`.
 - **Database:** **H2 2.4.240, in-memory.** Schema generated from entity annotations (`ddl-auto=create-drop`), seeded from `data.sql`. See **Database decisions** below for what was tried and rejected.
 - **Build Tool:** Maven via the wrapper — `./mvnw` bootstraps Maven 3.10.0 into `~/.m2/wrapper`. No system Maven, no Gradle.
-- **JSON:** **Jackson 3.1.7** — `jackson-databind`/`jackson-core` are 3.x (`tools.jackson.*`); `jackson-annotations` is still 2.21 (`com.fasterxml.jackson.annotation`).
+- **JSON:** **Jackson 3.1.8** — `jackson-databind`/`jackson-core` are 3.x (`tools.jackson.*`); `jackson-annotations` is still 2.21 (`com.fasterxml.jackson.annotation`).
 - **Concurrency:** virtual threads enabled (`spring.threads.virtual.enabled=true`).
 - **Coverage:** JaCoCo 0.8.16, wired into the build and **enforced at 100%** on every counter by `./mvnw verify`.
 - **Containers:** **Podman 5.4.2, rootless (uid 1001), `crun` runtime, and `podman.socket` is `active`.** There is still **no Docker**, but the Docker-API socket works, so Testcontainers runs unaided. `DOCKER_HOST` is unset in the shell; `pom.xml` sets it for surefire instead. See **Testcontainers** under Testing Standards.
@@ -109,7 +109,7 @@ between requests.
 - **401 and 403 do not return `ProblemDetail`** — they are produced before the DispatcherServlet, so
   `ApiExceptionHandler` never sees them. Empty body; 401 carries `WWW-Authenticate: Basic`.
 - **Unguarded, on purpose, for now:** nothing stops an admin deleting or disabling their own account
-  or the last `ADMIN`. `/h2-console/**` is `permitAll` because Boot 4.1.2 registers no
+  or the last `ADMIN`. `/h2-console/**` is `permitAll` because Boot 4.1.3 registers no
   `SecurityFilterChain` for the console — fine locally, must go before deploying.
 
 ## Coding Conventions & Guardrails
@@ -171,7 +171,7 @@ Wiring, all in `pom.xml`:
   Docker Desktop paths, so it cannot find rootless Podman unaided. Override with
   `-Dtestcontainers.dockerHost=unix:///path/to/socket`.
 - Dependencies: `spring-boot-testcontainers`, `testcontainers-junit-jupiter`,
-  `testcontainers-postgresql` and the `postgresql` driver, all `test` scope. Boot 4.1.2 manages the
+  `testcontainers-postgresql` and the `postgresql` driver, all `test` scope. Boot 4.1.3 manages the
   versions; Testcontainers resolves to 2.0.5.
 
 **Two prior assumptions here were wrong — do not repeat them:**
@@ -236,9 +236,9 @@ duplication against a 3% threshold; 0 open issues.
 
 ## Vaadin console (`ui` module)
 
-Server-side **Vaadin Flow 25.3.6**. No JS/TS is authored and **no Node, npm or Vite build runs** —
+Server-side **Vaadin Flow 25.3.7**. No JS/TS is authored and **no Node, npm or Vite build runs** —
 `prepare-frontend` uses Vaadin's precompiled bundle, verified by the absence of `node_modules` and of
-any downloaded toolchain in `~/.vaadin`. The ~400 files under `ui/src/main/frontend/generated/` are
+any downloaded toolchain in `~/.vaadin`. The ~460 files under `ui/src/main/frontend/generated/` are
 Vaadin's own client-side resources (Vaadin 25 does bundle React for its router outlet); they are
 gitignored and excluded from the Sonar scan via `sonar.exclusions`.
 
@@ -268,14 +268,14 @@ gitignored and excluded from the Sonar scan via `sonar.exclusions`.
 ## Spring Boot 4 gotchas (verified here — do not assume Boot 3 knowledge applies)
 
 - **Starters were renamed.** `pom.xml` uses `spring-boot-starter-webmvc` (not `-web`), plus `spring-boot-starter-webmvc-test`, `spring-boot-starter-data-jpa-test`, `spring-boot-starter-validation-test` and `spring-boot-h2console`. **`spring-boot-starter-test` does not exist in Boot 4.**
-- **The security starters kept their names but gained a `-test` variant:** `spring-boot-starter-security` and `spring-boot-starter-security-test`. The latter is what pulls in `spring-security-test` (giving `@WithMockUser`, `httpBasic()`, `user()`); `spring-security-test` is not declared directly. Both confirmed present in the Boot 4.1.2 BOM, which pins Spring Security **7.1.2**.
-- **Boot 4.1.2's `H2ConsoleAutoConfiguration` defines no `SecurityFilterChain`** — verified with `javap`: it declares only `h2Console()` and `h2ConsoleLogger()`. So adding Spring Security breaks the console unless `SecurityConfig` permits `/h2-console/**` itself, disables CSRF and sets `frameOptions(SAME_ORIGIN)`. All three are needed.
+- **The security starters kept their names but gained a `-test` variant:** `spring-boot-starter-security` and `spring-boot-starter-security-test`. The latter is what pulls in `spring-security-test` (giving `@WithMockUser`, `httpBasic()`, `user()`); `spring-security-test` is not declared directly. Both confirmed present in the Boot 4.1.3 BOM, which pins Spring Security **7.1.3**.
+- **Boot 4.1.3's `H2ConsoleAutoConfiguration` defines no `SecurityFilterChain`** — verified with `javap`: it declares only `h2Console()` and `h2ConsoleLogger()`. So adding Spring Security breaks the console unless `SecurityConfig` permits `/h2-console/**` itself, disables CSRF and sets `frameOptions(SAME_ORIGIN)`. All three are needed.
 - **Spring Security 7 DSL is intact** (`authorizeHttpRequests`, `httpBasic(Customizer.withDefaults())`, `csrf(AbstractHttpConfigurer::disable)`, `sessionManagement`). One genuine change: `UserDetails.isAccountNonExpired()`, `isAccountNonLocked()`, `isCredentialsNonExpired()` and `isEnabled()` are now **default methods**, so a `UserDetails` adapter only has to implement `getAuthorities`, `getPassword` and `getUsername`.
 - **Test annotations moved.** `@DataJpaTest` → `org.springframework.boot.data.jpa.test.autoconfigure`; `@AutoConfigureMockMvc`/`@WebMvcTest` → `org.springframework.boot.webmvc.test.autoconfigure`; `@AutoConfigureTestDatabase` → `org.springframework.boot.jdbc.test.autoconfigure`. Only `@SpringBootTest` kept its old package.
 - **Config metadata is split across module jars.** `spring.jpa.*` lives in `spring-boot-jpa`/`spring-boot-hibernate`/`spring-boot`, `spring.mvc.*` in `spring-boot-webmvc` — not in `spring-boot-autoconfigure`. Grepping only the autoconfigure jar wrongly suggests a property was removed. To check one: `./mvnw dependency:build-classpath -Dmdep.outputFile=/tmp/cp.txt`, then scan `META-INF/spring-configuration-metadata.json` across every jar.
 - **`spring.h2.console.*` kept its name** even though the starter became `spring-boot-h2console`.
-- **`PagedModel` has no static `wrap()`** in Spring Data 4.1.2 — use `new PagedModel<>(page)`. It serializes as `{"content":[...],"page":{"size","number","totalElements","totalPages"}}`. Don't return a raw `Page` from a controller.
-- **Spring Initializr emits a broken parent version.** It generates `<version>4.1.2.RELEASE</version>`, which 404s on Maven Central; the real artifact is `4.1.2`. Symptom: "Non-resolvable parent POM" on a brand-new skeleton.
+- **`PagedModel` has no static `wrap()`** in Spring Data 4.1.3 — use `new PagedModel<>(page)`. It serializes as `{"content":[...],"page":{"size","number","totalElements","totalPages"}}`. Don't return a raw `Page` from a controller.
+- **Spring Initializr emitted a broken parent version when this project was scaffolded.** It generated `<version>4.1.2.RELEASE</version>`, which 404s on Maven Central; the real artifact was `4.1.2`. Symptom: "Non-resolvable parent POM" on a brand-new skeleton — check for a stray `.RELEASE` suffix first. Not re-verified against later Initializr releases.
 
 ## Database decisions
 

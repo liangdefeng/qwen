@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 
 /**
- * Boot 4.1.2 does not auto-configure a {@code RestClient.Builder} from the webmvc starter alone, so
+ * Boot 4.1.3 does not auto-configure a {@code RestClient.Builder} from the webmvc starter alone, so
  * one is declared here.
  *
  * <p>{@link ApiClient} takes the builder rather than calling {@code RestClient.builder()} itself
