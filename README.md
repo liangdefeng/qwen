@@ -578,28 +578,34 @@ Last run against SonarQube Community Build 26.11.0.134175 on 2026-12-02, after t
 
 | Metric | Result |
 | ------ | ------ |
-| Reliability / Security / Maintainability / Security-review ratings | **A / D / A / A** |
-| Bugs, vulnerabilities, code smells, security hotspots | **0 / 1 / 0 / 0** |
+| Reliability / Security / Maintainability / Security-review ratings | **A / A / A / A** |
+| Bugs, vulnerabilities, code smells, security hotspots | **0 / 0 / 0 / 0** |
 | Coverage | 100.0% |
 | Duplicated lines | 2.3% overall — `api` 3.2%, `ui` 0.0% |
-| Open issues | 1 |
+| Open issues | **0**, with 1 Accepted |
 
-**The one open issue is `java:S4502`** ("make sure disabling Spring Security's CSRF protection is
+**The single finding is `java:S4502`** ("make sure disabling Spring Security's CSRF protection is
 safe here"), severity CRITICAL, on the `csrf(AbstractHttpConfigurer::disable)` call at
-`SecurityConfig.java:42`. It is deliberate rather than overlooked. CSRF defends ambient authority —
-a session cookie a browser replays automatically on a forged cross-site request. This API sets no
-cookie and keeps no session, and every request carries its own HTTP Basic credentials that a
-cross-site request cannot supply, so there is nothing for a token to protect. Revisit it if cookie-
-or session-based authentication is ever introduced.
+`SecurityConfig.java:42`. It is **Accepted, not fixed**, and the justification is recorded both as a
+comment above the call and as a comment on the issue. CSRF defends ambient authority — a session
+cookie a browser replays automatically on a forged cross-site request. This API sets no cookie and
+keeps no session, and every request carries its own HTTP Basic credentials that a cross-site request
+cannot supply, so there is nothing for a token to protect.
 
-**This finding used to be Accepted on the server, and no longer is.** The acceptance is what kept it
-out of the counts and held the security rating at A; it lived in the previous container's database,
-and that container was deleted and recreated on 2026-12-02. SonarQube types S4502 as a
-`VULNERABILITY`, so a single open instance is enough to pull the overall security rating to D. The
-justification now survives **only** as the code comment above the call. The old data volume still
-exists on disk, orphaned and unattached, so re-accepting the issue — or reattaching that volume —
-restores the previous state. Note also that `api` duplication (3.2%) sits above the 3% figure quoted
-for the project as a whole.
+That was **verified empirically on 2026-12-02 rather than assumed**: enabling CSRF on the API fails
+**63 of 195 `api` tests**, every one a 403 where a success or a specific error was expected. It would
+also break the Vaadin console's write path, because `ApiClient` issues `post`/`put`/`delete` carrying
+no CSRF token — and the `ui` tests cannot catch that, since they mock the API with
+`MockRestServiceServer`. Note the module where CSRF genuinely *does* apply is already protected:
+session-based `ui` leaves it enabled via `VaadinSecurityConfigurer`. Revisit if cookie- or
+session-based authentication is ever introduced.
+
+> The acceptance was briefly lost. The SonarQube container was recreated on 2026-12-02 to obtain a
+> scan token, and the marking lived in the old container's database — so for one scan the finding was
+> open and the security rating read **D**. It has since been re-accepted and the rating is A again.
+> `podman rm` *without* `-v` left the old data volume on disk, orphaned and unattached:
+> `7f3ebe4a797bd3f4ff1ba5dcab1768915ef7e546294869031d8b1778728b9d7c` (`/opt/sonarqube/data`).
+> Note also that `api` duplication (3.2%) sits above the 3% figure quoted for the project as a whole.
 
 Two things were changed to get the earlier scans clean, both real improvements rather than
 metric-chasing (the duplication percentages below were measured then, and differ from the current
@@ -617,10 +623,9 @@ metric-chasing (the duplication percentages below were measured then, and differ
 
 > Note on the quality gate: SonarQube's default "Sonar way" gate scores **new code**, and on a
 > project's first analysis there is no baseline, so every `new_*` condition reads 0 and the gate
-> passes trivially. The 2026-12-02 scan is a live demonstration: recreating the container made this
-> a first analysis again, so the gate returned `OK` while the *overall* security rating was D with
-> one open CRITICAL vulnerability. Read the overall measures, not the badge — this project would
-> **not** pass a gate configured to score the whole codebase.
+> passes trivially. The 2026-12-02 scan demonstrated this live: recreating the container made it a
+> first analysis, and the gate returned `OK` while the *overall* security rating was D with one open
+> CRITICAL vulnerability. Read the overall measures, not the badge.
 
 ## Vaadin console (`ui`)
 

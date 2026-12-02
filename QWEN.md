@@ -217,25 +217,28 @@ then change the `admin`/`admin` password via `/api/users/change_password` and mi
 `/api/user_tokens/generate`.
 
 Last scan (Community Build 26.11.0.134175, 2026-12-02, after the 4.1.3 bump): reliability,
-maintainability and security-review ratings **A**, security rating **D**; 0 bugs, **1 vulnerability**,
+maintainability and security-review ratings **A**, security rating **A**; 0 bugs, 0 vulnerabilities,
 0 code smells, 0 hotspots; 100% coverage; duplication **2.3%** overall (`api` 3.2%, `ui` 0.0%);
-**1 open issue**.
+**0 open issues, 1 Accepted**.
 
-- **The one open issue is `java:S4502`** on `csrf(AbstractHttpConfigurer::disable)`, at
-  `SecurityConfig.java:42`, severity CRITICAL and typed `VULNERABILITY` — a single open instance is
-  what drops the security rating to D. CSRF defends ambient authority — a session cookie a browser
-  replays automatically on a forged cross-site request. This API is `STATELESS` with HTTP Basic and
-  sets no cookie, so a cross-site request carries nothing to forge. Revisit it the moment cookie- or
-  session-based auth is introduced.
-- **It is no longer Accepted on the server, and that is a state change, not a code regression.** It
-  used to be Accepted, and that marking is what kept it out of the counts and held the rating at A.
-  The marking lived in the previous container's embedded database; the container was deleted and
-  recreated on 2026-12-02, so the acceptance is gone. The justification now survives **only** as the
-  code comment above the call. The old data volume is still on disk, orphaned and unattached, so
-  re-accepting the issue restores the prior state — `podman rm` *without* `-v` leaves anonymous
-  volumes behind, which is what made this recoverable.
-- **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first: it
-  breaks every non-browser client and all 222 tests.
+- **The one finding is `java:S4502`** on `csrf(AbstractHttpConfigurer::disable)` at
+  `SecurityConfig.java:42`, CRITICAL, typed `VULNERABILITY` — **Accepted, not fixed**, with the
+  justification recorded both in the code comment above the call and as a comment on the issue.
+  CSRF defends ambient authority — a session cookie a browser replays automatically on a forged
+  cross-site request. This API is `STATELESS` with HTTP Basic and sets no cookie, so a cross-site
+  request carries nothing to forge. Revisit it the moment cookie- or session-based auth is introduced.
+- **Do not "fix" S4502 by re-enabling CSRF** without changing the authentication model first.
+  Measured on 2026-12-02: it fails **63 of 195 `api` tests**, every one a 403 where a success or a
+  specific error was expected. It would also break the console's write path, because `ui`'s
+  `ApiClient` issues `post`/`put`/`delete` carrying no CSRF token — and the `ui` tests cannot catch
+  that, since they mock the API with `MockRestServiceServer`. The session-based `ui` module *does*
+  keep CSRF enabled, via `VaadinSecurityConfigurer`; that is the only place here it applies.
+- **The acceptance was briefly lost, and how.** The container was recreated on 2026-12-02 to obtain a
+  scan token, and the marking lived in the old container's database — so for one scan the finding was
+  open and the security rating read **D**. It has been re-accepted with
+  `POST /api/issues/do_transition` and `transition=accept`, which the API stores as resolution
+  `WONTFIX` while the UI labels it Accepted and the metric is `accepted_issues`. `podman rm`
+  *without* `-v` left the old data volume on disk, orphaned: `7f3ebe4a…` (`/opt/sonarqube/data`).
 - **The default "Sonar way" gate scores *new code* only.** On a first analysis there is no baseline,
   so every `new_*` condition reads 0 and the gate returns `OK` trivially — the badge proves nothing
   on its own. Read the overall measures. Confirmed live on 2026-12-02: recreating the container made
