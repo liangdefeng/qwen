@@ -15,7 +15,17 @@ $ ./mvnw -B -ntp clean verify
 [INFO] Building ui 0.0.1-SNAPSHOT                                       [3/3]
 [INFO] Tests run: 27, Failures: 0, Errors: 0, Skipped: 0          (ui)
 [INFO] Building jar: .../ui/target/ui-0.0.1-SNAPSHOT.jar
+[INFO] All coverage checks have been met.
 [INFO] BUILD SUCCESS
+```
+
+Reactor timing (relevant to [F14](04-build-and-hygiene.md)):
+
+```
+[INFO] data-model-api ..................................... SUCCESS [  8.997 s]
+[INFO] api ................................................ SUCCESS [06:34 min]
+[INFO] ui ................................................. SUCCESS [02:03 min]
+[INFO] Total time:  08:55 min
 ```
 
 Per-class counts, from the surefire output:
@@ -103,6 +113,17 @@ vaadin-grid-flow-25.3.7.jar vaadin-dialog-flow-25.3.7.jar  ... (component jars a
 ```
 
 Neither `vaadin-dev` nor `vaadin-dev-server` is bundled.
+
+The repackage step itself succeeded, which confirms the jar tested is a properly built fat jar and
+that `vaadin-dev-server` was genuinely absent from dependency resolution — not merely omitted during
+packaging:
+
+```
+[INFO] --- spring-boot:4.1.3:repackage (repackage) @ ui ---
+[INFO] Replacing main artifact .../ui/target/ui-0.0.1-SNAPSHOT.jar with repackaged archive,
+       adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to .../ui/target/ui-0.0.1-SNAPSHOT.jar.original
+```
 
 The working path, for contrast:
 

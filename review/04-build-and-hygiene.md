@@ -27,8 +27,12 @@ validating each one against a dead socket until it times out, and Surefire has t
 
 This is a lifecycle-ordering issue in `PostgresApiIntegrationTest`, not a test failure — all 6 tests
 pass and the counters are unaffected. But it costs **30 seconds on every single `verify`**, which is
-the command the project's own guidance says to trust and run often. That adds up fast, and the
-`[ERROR]` line is alarming enough that a future contributor may waste time chasing a non-bug.
+the command the project's own guidance says to trust and run often.
+
+For scale, the full reactor takes 08:55 (api 06:34, ui 02:03), so this one stall is roughly **6% of
+every build** — and it lands entirely in the `api` module, which is the one developers iterate on
+most. That adds up fast, and the `[ERROR]` line is alarming enough that a future contributor may
+waste time chasing a non-bug.
 
 **Likely fixes,** worth trying in this order:
 
