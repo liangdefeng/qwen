@@ -198,6 +198,12 @@ All responses are JSON. List endpoints return a Spring Data `PagedModel`:
 
 Paging and sorting use the standard query parameters: `page` (0-based), `size`, `sort=property,asc|desc`.
 
+The whole surface is also described by a checked-in **OpenAPI 3.1** document,
+[`swagger/openapi.yaml`](swagger/openapi.yaml): 13 paths, 31 operations, the HTTP Basic security
+scheme, and the error responses each operation can return. It is generated rather than hand-written,
+and the build carries **no** OpenAPI dependency — see [`swagger/README.md`](swagger/README.md) for how
+it was produced, what each part came from, and how to regenerate it.
+
 ### Authentication and authorization
 
 Every `/api/**` endpoint requires authentication. The scheme is **stateless HTTP Basic**: send
@@ -292,7 +298,7 @@ chain with an empty body, not from `ApiExceptionHandler` — see [Notes](#notes)
 
 | Method | Path              | Success | Notes |
 | ------ | ----------------- | ------- | ----- |
-| GET    | `/api/groups`     | 200     | paged, sorted by `name` by default; optional `?search=` |
+| GET    | `/api/groups`     | 200     | paged, sorted by `name` by default |
 | GET    | `/api/groups/{id}`| 200     | |
 | POST   | `/api/groups`     | 201     | `roleIds` required (may be empty) |
 | PUT    | `/api/groups/{id}`| 200     | replaces the whole role set |
@@ -382,7 +388,7 @@ Every error the application raises is an RFC 9457 problem document, produced by 
 | ------ | ----- |
 | 400 | Bean Validation failure — the body adds an `errors` object keyed by field |
 | 404 | No row matches the id, or a referenced category, permission or role does not exist |
-| 409 | Duplicate `Category.name`, `Product.sku`, `Permission.name`, `Role.name` or `User.username`, or a delete that violates a foreign key |
+| 409 | Duplicate `Category.name`, `Product.sku`, `Permission.name`, `Role.name`, `Group.name` or `User.username`, or a delete that violates a foreign key |
 
 ```json
 { "title": "Bad Request", "status": 400, "detail": "One or more request fields are invalid.",
@@ -463,6 +469,10 @@ pom.xml                   # parent: packaging=pom, modules api + ui, shared plug
     src/main/resources/  application.yml        # server.port 8081, app.api.base-url
     src/main/frontend/generated/                 # Vaadin's own bundle — generated, gitignored
 ```
+
+At the repository root, `swagger/openapi.yaml` holds the generated OpenAPI 3.1 contract for the `api`
+module, and `swagger/README.md` records how it was produced and how to regenerate it. Neither is part
+of the build.
 
 `ui` does **not** depend on `api`. Sharing the jar would put Hibernate and the entities on the
 console's classpath, which is what running separately is meant to avoid; the price is that `ui/dto`
@@ -668,7 +678,8 @@ logged-in user from another. Vaadin 25 uses the `jakarta.annotation.security` an
   (and `groupId`/`artifactId` in `pom.xml`) before this becomes anything real.
 - The schema is generated from annotations, which is fine for development but not for production
   migrations. Add Flyway or Liquibase before deploying anywhere with data you care about.
-- Uniqueness of `Category.name`, `Product.sku`, `Permission.name`, `Role.name` and `User.username`
+- Uniqueness of `Category.name`, `Product.sku`, `Permission.name`, `Role.name`, `Group.name` and
+  `User.username`
   is enforced twice: checked in the service to return a readable 409, and backed by a database
   unique constraint.
 - **The permission names are written twice** — as string literals in `SecurityConfig` and as rows in
