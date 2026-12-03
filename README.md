@@ -322,7 +322,7 @@ chain with an empty body, not from `ApiExceptionHandler` — see [Notes](#notes)
 | GET    | `/api/products/{id}`| 200     | |
 | POST   | `/api/products`     | 201     | `Location` header points at the new resource; `skus` must be a non-empty list |
 | PUT    | `/api/products/{id}`| 200     | can move the product to another category; **replaces the whole SKU set** |
-| DELETE | `/api/products/{id}`| 204     | cascades to the product's SKUs |
+| DELETE | `/api/products/{id}`| 204     | cascades to the product's SKUs; 409 if order lines still reference it |
 
 A product carries one or more SKUs, and each code is globally unique — a 409 names the offending
 code. Sending the same code twice in one request is also a 409 rather than being left to the

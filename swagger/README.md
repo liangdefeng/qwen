@@ -32,7 +32,7 @@ programmatically against the finished document (41 operations, 0 deviations).
 | 403 | every operation **except** `GET /api/me` | the per-resource permission rules; `/api/me` requires authentication only, so no permission can be lacking |
 | 400 | every POST and PUT | `@Valid` on the request record at the controller boundary |
 | 404 | every operation addressing a `/{id}`; plus POST/PUT for `products`, `roles`, `users`, `groups`, `orders` | `findById(...).orElseThrow(notFound)`, and the referenced-entity lookups — `categoryId`, `permissionIds`, `roleIds`, and an order's `customerId` / `productId` |
-| 409 | every POST and PUT; plus DELETE for `categories`, `roles`, `permissions`, `orders` | uniqueness pre-checks (`existsBy…` / `existsBy…AndIdNot`) for the catalogue aggregates; insufficient stock when placing an order; an illegal status transition; and `OrderService.delete` refusing anything not `CANCELLED` |
+| 409 | every POST and PUT; plus DELETE for `categories`, `products`, `customers`, `roles`, `permissions`, `orders` | uniqueness pre-checks (`existsBy…` / `existsBy…AndIdNot`) for the catalogue aggregates; insufficient stock when placing an order; an illegal status transition; and `OrderService.delete` refusing anything not `CANCELLED` |
 
 Three cases need spelling out because they do not follow the shape of the others:
 
@@ -45,8 +45,14 @@ Three cases need spelling out because they do not follow the shape of the others
 - `POST /api/orders` can 409 for insufficient stock, which no other POST can.
 
 `categories` and `permissions` POST/PUT have no referenced-entity lookup, so they get no 404.
-`products`, `users` and `groups` deletes get no 409, because nothing references those rows and no
-state rule applies to them.
+Only `users` and `groups` deletes get no 409: nothing foreign-keys onto those tables, and no state
+rule applies to them. Every other delete can conflict.
+
+`products` and `customers` only joined that set when the order aggregate gave `order_items` a
+`product_id` and `orders` a `customer_id`. This document was generated once **before** that change
+and shipped with both paths missing their 409 — a reminder that a delete-conflict list like this one
+is derived, not discovered, and has to be re-derived from the services whenever a foreign key is
+added.
 
 **401 and 403 carry no body.** The security filter chain produces them before the DispatcherServlet,
 so `ApiExceptionHandler` never sees them; 401 adds a `WWW-Authenticate: Basic` challenge. The
@@ -127,9 +133,9 @@ import io.swagger.v3.oas.models.servers.Server;
  *
  * <p>The error matrix below is read off the code, not off the prose documentation: 409-on-write for
  * the catalogue aggregates because each service pre-checks existsBy...(AndIdNot), and for POST
- * /api/orders because of the stock check; 409-on-delete for categories, roles and permissions
- * because something foreign-keys onto them, and for orders because OrderService.delete refuses
- * anything not CANCELLED; 404 on writes for the five aggregates whose request carries another
+ * /api/orders because of the stock check; 409-on-delete for categories, products, customers, roles
+ * and permissions because something foreign-keys onto them, and for orders because OrderService.delete
+ * refuses anything not CANCELLED; 404 on writes for the five aggregates whose request carries another
  * entity's id.
  */
 @Configuration
@@ -139,10 +145,13 @@ public class OpenApiSpecConfig {
 			"customers", "Customer", "orders", "Order", "permissions", "Permission", "roles", "Role", "groups",
 			"Group", "users", "User");
 
-	// Nothing foreign-keys onto products, users or groups, so deleting those cannot conflict.
-	// Orders are in here for a different reason: OrderService refuses to delete any order that is
-	// not CANCELLED, because a paid or shipped order is a financial record.
-	private static final Set<String> DELETE_CAN_CONFLICT = Set.of("categories", "roles", "permissions", "orders");
+	// Deleting these can 409. Five are foreign-key cases: categories (products point at them),
+	// products (order_items do), customers (orders do), roles (user_roles do) and permissions
+	// (role_permissions do). Orders differ - OrderService refuses to delete anything not CANCELLED,
+	// because a paid or shipped order is a financial record. Groups and users are absent because
+	// nothing references those tables.
+	private static final Set<String> DELETE_CAN_CONFLICT = Set.of("categories", "products", "customers", "roles",
+			"permissions", "orders");
 
 	// Their create/update request carries another entity's id, which 404s when unknown.
 	private static final Set<String> WRITE_CAN_404 = Set.of("products", "roles", "users", "groups", "orders");

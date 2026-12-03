@@ -342,6 +342,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: "A foreign key is still held: something references this row."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
   /api/permissions/{id}:
     get:
       tags:
@@ -712,6 +718,12 @@ paths:
             \ permission. Empty body."
         "404":
           description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: "A foreign key is still held: something references this row."
           content:
             application/problem+json:
               schema:
