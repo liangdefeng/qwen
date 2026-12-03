@@ -74,6 +74,11 @@ public class ProductService {
 			throw notFound(id);
 		}
 		this.products.deleteById(id);
+		// Flush inside the transaction so a foreign-key violation from order_items still
+		// referencing this product is raised here and answered with 409, rather than at commit
+		// time once a 204 has already been written. This became load-bearing when order_items grew
+		// a product_id foreign key; before that nothing referenced products.
+		this.products.flush();
 	}
 
 	/**

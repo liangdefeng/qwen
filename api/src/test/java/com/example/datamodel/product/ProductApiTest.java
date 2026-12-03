@@ -24,13 +24,21 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.example.datamodel.category.Category;
 import com.example.datamodel.category.CategoryRepository;
+import com.example.datamodel.customer.Customer;
+import com.example.datamodel.customer.CustomerRepository;
+import com.example.datamodel.order.Order;
+import com.example.datamodel.order.OrderRepository;
+
+import jakarta.persistence.EntityManager;
 
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
 // The security filter chain stays active here rather than being switched off, so these tests
-// exercise the same authorization the real API applies. This class only talks to /api/products.
+// exercise the same authorization the real API applies. This class only issues requests against
+// /api/products; it seeds orders through the repository rather than through HTTP, so it needs no
+// order permission.
 @WithMockUser(username = "catalogue-tester", authorities = { "product:read", "product:write" })
 class ProductApiTest {
 
@@ -45,6 +53,15 @@ class ProductApiTest {
 
 	@Autowired
 	private CategoryRepository categories;
+
+	@Autowired
+	private CustomerRepository customers;
+
+	@Autowired
+	private OrderRepository orders;
+
+	@Autowired
+	private EntityManager entityManager;
 
 	private Category hardware;
 
@@ -246,6 +263,30 @@ class ProductApiTest {
 		assertThat(this.products.findById(saved.getId())).isEmpty();
 		// orphanRemoval has to take the child rows with it, or the unique code is stranded.
 		assertThat(this.skus.findAll()).isEmpty();
+	}
+
+	@Test
+	void refusesToDeleteAProductThatAnOrderStillReferences() throws Exception {
+		Product saved = save("Keyboard", this.hardware, "HW-0001");
+		Customer ada = this.customers.save(new Customer("Ada Lovelace", "ada@example.com", null));
+		Order order = new Order(ada);
+		order.addItem(saved, 1, saved.getPrice());
+		this.orders.save(order);
+
+		// Issue the delete against the database rather than against entities this test still holds,
+		// so the foreign key from order_items is what rejects it.
+		this.entityManager.flush();
+		this.entityManager.clear();
+
+		this.mockMvc.perform(delete("/api/products/{id}", saved.getId()))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.status").value(409));
+
+		// The rejected delete leaves a pending removal in the persistence context this test shares
+		// with the request; clearing it stops the next query from re-running that failed statement.
+		this.entityManager.clear();
+
+		assertThat(this.products.existsById(saved.getId())).isTrue();
 	}
 
 	private Product save(String name, Category category, String... skuCodes) {

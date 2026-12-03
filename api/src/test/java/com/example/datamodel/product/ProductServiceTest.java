@@ -240,12 +240,15 @@ class ProductServiceTest {
 	}
 
 	@Test
-	void shouldDeleteProduct_whenItExists() {
+	void shouldDeleteProductAndFlush_whenItExists() {
 		given(this.products.existsById(10L)).willReturn(true);
 
 		this.service.delete(10L);
 
 		then(this.products).should().deleteById(10L);
+		// The flush is what turns a foreign-key violation from an order line into a 409 here
+		// rather than a 500 at commit time, after a 204 has already been written.
+		then(this.products).should().flush();
 	}
 
 	@Test
