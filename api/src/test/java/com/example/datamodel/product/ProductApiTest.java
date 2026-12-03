@@ -19,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.datamodel.category.Category;
@@ -40,6 +41,9 @@ class ProductApiTest {
 	private ProductRepository products;
 
 	@Autowired
+	private ProductSkuRepository skus;
+
+	@Autowired
 	private CategoryRepository categories;
 
 	private Category hardware;
@@ -56,10 +60,13 @@ class ProductApiTest {
 	void createsProductUnderCategory() throws Exception {
 		this.mockMvc
 			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
-				.content(request("HW-0001", this.hardware.getId())))
+				.content(request("""
+						"HW-0001"
+						""", this.hardware.getId())))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.id").isNumber())
-			.andExpect(jsonPath("$.sku").value("HW-0001"))
+			.andExpect(jsonPath("$.skus.length()").value(1))
+			.andExpect(jsonPath("$.skus[0]").value("HW-0001"))
 			.andExpect(jsonPath("$.name").value("Mechanical Keyboard"))
 			.andExpect(jsonPath("$.price").value(89.99))
 			.andExpect(jsonPath("$.quantityInStock").value(42))
@@ -70,9 +77,53 @@ class ProductApiTest {
 	}
 
 	@Test
+	void createsProductWithSeveralSkusAndReturnsThemSorted() throws Exception {
+		this.mockMvc
+			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
+				.content(request("""
+						"HW-0001-B", "HW-0001"
+						""", this.hardware.getId())))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.skus.length()").value(2))
+			// Sorted, because the entity holds a Set whose iteration order is not contractual.
+			.andExpect(jsonPath("$.skus[0]").value("HW-0001"))
+			.andExpect(jsonPath("$.skus[1]").value("HW-0001-B"));
+	}
+
+	@Test
+	void rejectsAnEmptySkuListWith400() throws Exception {
+		this.mockMvc
+			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
+				.content(request("", this.hardware.getId())))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.status").value(400))
+			.andExpect(jsonPath("$.errors.skus").exists());
+	}
+
+	@Test
+	void rejectsABlankSkuInsideTheListWith400() throws Exception {
+		// The offending element is reported under the key "skus[1]", not "skus": a container-element
+		// violation carries its index in the property path.
+		MvcResult result = this.mockMvc
+			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
+				.content(request("""
+						"HW-0001", "  "
+						""", this.hardware.getId())))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.status").value(400))
+			.andExpect(jsonPath("$.errors").isMap())
+			.andReturn();
+
+		assertThat(result.getResponse().getContentAsString()).contains("skus[1]");
+	}
+
+	@Test
 	void returns404WhenCategoryDoesNotExist() throws Exception {
 		this.mockMvc
-			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON).content(request("HW-0001", 999999L)))
+			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
+				.content(request("""
+						"HW-0001"
+						""", 999999L)))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.status").value(404))
 			.andExpect(jsonPath("$.detail").value("Category 999999 not found"));
@@ -81,7 +132,7 @@ class ProductApiTest {
 	@Test
 	void rejectsNegativePriceWith400AndFieldErrors() throws Exception {
 		String body = """
-				{"sku": "HW-0001", "name": "Mechanical Keyboard", "price": -5,
+				{"skus": ["HW-0001"], "name": "Mechanical Keyboard", "price": -5,
 				 "quantityInStock": 42, "categoryId": %d}
 				""".formatted(this.hardware.getId());
 
@@ -93,48 +144,61 @@ class ProductApiTest {
 
 	@Test
 	void returns409WhenSkuAlreadyExists() throws Exception {
-		this.products.save(new Product("HW-0001", "Existing", null, new BigDecimal("10.00"), 1, this.hardware));
+		save("Existing", this.hardware, "HW-0001");
 
 		this.mockMvc
 			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
-				.content(request("HW-0001", this.hardware.getId())))
+				.content(request("""
+						"HW-0001"
+						""", this.hardware.getId())))
 			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.status").value(409));
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(jsonPath("$.detail").value("A product with SKU 'HW-0001' already exists"));
+	}
+
+	@Test
+	void returns409WhenTheSameSkuIsSentTwiceInOneRequest() throws Exception {
+		this.mockMvc
+			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
+				.content(request("""
+						"HW-0001", "HW-0001"
+						""", this.hardware.getId())))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.detail").value("A product with SKU 'HW-0001' already exists"));
 	}
 
 	@Test
 	void listsAllProductsSortedByName() throws Exception {
-		this.products.save(new Product("HW-0002", "Monitor", null, new BigDecimal("429.00"), 15, this.hardware));
-		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));
+		save("Monitor", this.hardware, "HW-0002");
+		save("Keyboard", this.hardware, "HW-0001");
 
 		this.mockMvc.perform(get("/api/products"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.content.length()").value(2))
-			.andExpect(jsonPath("$.content[0].sku").value("HW-0001"))
-			.andExpect(jsonPath("$.content[1].sku").value("HW-0002"))
+			.andExpect(jsonPath("$.content[0].skus[0]").value("HW-0001"))
+			.andExpect(jsonPath("$.content[1].skus[0]").value("HW-0002"))
 			.andExpect(jsonPath("$.page.totalElements").value(2));
 	}
 
 	@Test
 	void filtersProductsByCategoryId() throws Exception {
-		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));
-		this.products.save(new Product("SW-0001", "IDE Licence", null, new BigDecimal("149.00"), 500, this.software));
+		save("Keyboard", this.hardware, "HW-0001");
+		save("IDE Licence", this.software, "SW-0001");
 
 		this.mockMvc.perform(get("/api/products").param("categoryId", String.valueOf(this.software.getId())))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.content.length()").value(1))
-			.andExpect(jsonPath("$.content[0].sku").value("SW-0001"))
+			.andExpect(jsonPath("$.content[0].skus[0]").value("SW-0001"))
 			.andExpect(jsonPath("$.content[0].categoryName").value("Software"))
 			.andExpect(jsonPath("$.page.totalElements").value(1));
 	}
 
 	@Test
 	void updatesProductAndMovesItToAnotherCategory() throws Exception {
-		Product saved = this.products
-			.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));
+		Product saved = save("Keyboard", this.hardware, "HW-0001");
 
 		String body = """
-				{"sku": "HW-0001", "name": "Mechanical Keyboard", "description": "Revised",
+				{"skus": ["HW-0001", "HW-0001-EU"], "name": "Mechanical Keyboard", "description": "Revised",
 				 "price": 79.99, "quantityInStock": 40, "categoryId": %d}
 				""".formatted(this.software.getId());
 
@@ -146,6 +210,9 @@ class ProductApiTest {
 			.andExpect(jsonPath("$.description").value("Revised"))
 			.andExpect(jsonPath("$.price").value(79.99))
 			.andExpect(jsonPath("$.quantityInStock").value(40))
+			.andExpect(jsonPath("$.skus.length()").value(2))
+			.andExpect(jsonPath("$.skus[0]").value("HW-0001"))
+			.andExpect(jsonPath("$.skus[1]").value("HW-0001-EU"))
 			.andExpect(jsonPath("$.categoryId").value(this.software.getId().intValue()))
 			.andExpect(jsonPath("$.categoryName").value("Software"));
 	}
@@ -159,32 +226,42 @@ class ProductApiTest {
 
 	@Test
 	void returnsProductWithFlattenedCategory_whenIdExists() throws Exception {
-		Product saved = this.products
-			.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));
+		Product saved = save("Keyboard", this.hardware, "HW-0001");
 
 		this.mockMvc.perform(get("/api/products/{id}", saved.getId()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.id").value(saved.getId().intValue()))
-			.andExpect(jsonPath("$.sku").value("HW-0001"))
+			.andExpect(jsonPath("$.skus[0]").value("HW-0001"))
 			.andExpect(jsonPath("$.categoryId").value(this.hardware.getId().intValue()))
 			.andExpect(jsonPath("$.categoryName").value("Hardware"));
 	}
 
 	@Test
-	void deletesProductAndReturns204() throws Exception {
-		Product saved = this.products
-			.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, this.hardware));
+	void deletesProductAndItsSkusAndReturns204() throws Exception {
+		Product saved = save("Keyboard", this.hardware, "HW-0001", "HW-0001-B");
 
 		this.mockMvc.perform(delete("/api/products/{id}", saved.getId())).andExpect(status().isNoContent());
 
+		this.products.flush();
 		assertThat(this.products.findById(saved.getId())).isEmpty();
+		// orphanRemoval has to take the child rows with it, or the unique code is stranded.
+		assertThat(this.skus.findAll()).isEmpty();
 	}
 
-	private static String request(String sku, Long categoryId) {
+	private Product save(String name, Category category, String... skuCodes) {
+		Product product = new Product(name, null, new BigDecimal("89.99"), 42, category);
+		for (String code : skuCodes) {
+			product.addSku(code);
+		}
+		return this.products.save(product);
+	}
+
+	/** Renders the request body, with {@code skuList} spliced in as the contents of `skus`. */
+	private static String request(String skuList, Long categoryId) {
 		return """
-				{"sku": "%s", "name": "Mechanical Keyboard", "description": "Tenkeyless",
+				{"skus": [%s], "name": "Mechanical Keyboard", "description": "Tenkeyless",
 				 "price": 89.99, "quantityInStock": 42, "categoryId": %d}
-				""".formatted(sku, categoryId);
+				""".formatted(skuList.strip(), categoryId);
 	}
 
 }

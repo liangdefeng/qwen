@@ -36,11 +36,14 @@ class ProductServiceTest {
 
 	private static final Pageable PAGEABLE = PageRequest.of(0, 20);
 
-	private static final ProductRequest REQUEST = new ProductRequest("HW-0001", "Mechanical Keyboard", "Tenkeyless",
-			new BigDecimal("89.99"), 42, 1L);
+	private static final ProductRequest REQUEST = new ProductRequest(List.of("HW-0001"), "Mechanical Keyboard",
+			"Tenkeyless", new BigDecimal("89.99"), 42, 1L);
 
 	@Mock
 	private ProductRepository products;
+
+	@Mock
+	private ProductSkuRepository skus;
 
 	@Mock
 	private CategoryRepository categories;
@@ -49,18 +52,18 @@ class ProductServiceTest {
 
 	@BeforeEach
 	void createService() {
-		this.service = new ProductService(this.products, this.categories);
+		this.service = new ProductService(this.products, this.skus, this.categories);
 	}
 
 	@Test
 	void shouldReturnAllProducts_whenNoCategoryFilterIsGiven() {
 		given(this.products.findAll(PAGEABLE))
-			.willReturn(new PageImpl<>(List.of(product(10L, "HW-0001", category(1L, "Hardware")))));
+			.willReturn(new PageImpl<>(List.of(product(10L, category(1L, "Hardware"), "HW-0001"))));
 
 		Page<ProductResponse> page = this.service.findAll(PAGEABLE, null);
 
 		assertThat(page.getContent()).singleElement().satisfies(response -> {
-			assertThat(response.sku()).isEqualTo("HW-0001");
+			assertThat(response.skus()).containsExactly("HW-0001");
 			assertThat(response.categoryId()).isEqualTo(1L);
 			assertThat(response.categoryName()).isEqualTo("Hardware");
 		});
@@ -80,14 +83,23 @@ class ProductServiceTest {
 	@Test
 	void shouldReturnProductWithFlattenedCategory_whenIdExists() {
 		given(this.products.findById(10L))
-			.willReturn(Optional.of(product(10L, "HW-0001", category(1L, "Hardware"))));
+			.willReturn(Optional.of(product(10L, category(1L, "Hardware"), "HW-0001")));
 
 		ProductResponse response = this.service.findById(10L);
 
 		assertThat(response.id()).isEqualTo(10L);
-		assertThat(response.sku()).isEqualTo("HW-0001");
+		assertThat(response.skus()).containsExactly("HW-0001");
 		assertThat(response.categoryId()).isEqualTo(1L);
 		assertThat(response.categoryName()).isEqualTo("Hardware");
+	}
+
+	@Test
+	void shouldReturnEverySkuSorted_whenProductHasSeveral() {
+		// A Set has no contractual iteration order, so the response sorts rather than leaking it.
+		given(this.products.findById(10L))
+			.willReturn(Optional.of(product(10L, category(1L, "Hardware"), "HW-0001-B", "HW-0001")));
+
+		assertThat(this.service.findById(10L).skus()).containsExactly("HW-0001", "HW-0001-B");
 	}
 
 	@Test
@@ -99,17 +111,20 @@ class ProductServiceTest {
 	}
 
 	@Test
-	void shouldCreateProduct_whenSkuIsAvailableAndCategoryExists() {
+	void shouldCreateProductWithItsSkus_whenCodesAreAvailableAndCategoryExists() {
 		Category hardware = category(1L, "Hardware");
-		given(this.products.existsBySku("HW-0001")).willReturn(false);
+		given(this.skus.existsByCode("HW-0001")).willReturn(false);
 		given(this.categories.findById(1L)).willReturn(Optional.of(hardware));
-		given(this.products.save(any(Product.class)))
-			.willAnswer(invocation -> product(10L, invocation.<Product>getArgument(0), hardware));
+		given(this.products.save(any(Product.class))).willAnswer(invocation -> {
+			Product saved = invocation.getArgument(0);
+			ReflectionTestUtils.setField(saved, "id", 10L);
+			return saved;
+		});
 
 		ProductResponse response = this.service.create(REQUEST);
 
 		assertThat(response.id()).isEqualTo(10L);
-		assertThat(response.sku()).isEqualTo("HW-0001");
+		assertThat(response.skus()).containsExactly("HW-0001");
 		assertThat(response.price()).isEqualByComparingTo("89.99");
 		assertThat(response.quantityInStock()).isEqualTo(42);
 		assertThat(response.categoryName()).isEqualTo("Hardware");
@@ -117,7 +132,7 @@ class ProductServiceTest {
 
 	@Test
 	void shouldThrowConflict_whenSkuAlreadyExists() {
-		given(this.products.existsBySku("HW-0001")).willReturn(true);
+		given(this.skus.existsByCode("HW-0001")).willReturn(true);
 
 		assertThatThrownBy(() -> this.service.create(REQUEST)).isInstanceOf(ConflictException.class)
 			.hasMessage("A product with SKU 'HW-0001' already exists");
@@ -127,8 +142,20 @@ class ProductServiceTest {
 	}
 
 	@Test
+	void shouldThrowConflict_whenTheSameSkuIsSentTwiceInOneRequest() {
+		// Caught here rather than left to the unique constraint, so the message names the code.
+		ProductRequest request = new ProductRequest(List.of("HW-0001", "HW-0001"), "Mechanical Keyboard",
+				"Tenkeyless", new BigDecimal("89.99"), 42, 1L);
+
+		assertThatThrownBy(() -> this.service.create(request)).isInstanceOf(ConflictException.class)
+			.hasMessage("A product with SKU 'HW-0001' already exists");
+
+		then(this.products).should(never()).save(any());
+	}
+
+	@Test
 	void shouldThrowNotFound_whenCategoryDoesNotExist() {
-		given(this.products.existsBySku("HW-0001")).willReturn(false);
+		given(this.skus.existsByCode("HW-0001")).willReturn(false);
 		given(this.categories.findById(1L)).willReturn(Optional.empty());
 
 		assertThatThrownBy(() -> this.service.create(REQUEST)).isInstanceOf(NotFoundException.class)
@@ -139,13 +166,13 @@ class ProductServiceTest {
 
 	@Test
 	void shouldMoveProductToAnotherCategory_whenCategoryIdChanges() {
-		Product existing = product(10L, "HW-0001", category(1L, "Hardware"));
+		Product existing = product(10L, category(1L, "Hardware"), "HW-0001");
 		given(this.products.findById(10L)).willReturn(Optional.of(existing));
-		given(this.products.existsBySkuAndIdNot("HW-0001", 10L)).willReturn(false);
+		given(this.skus.existsByCodeAndProduct_IdNot("HW-0001", 10L)).willReturn(false);
 		given(this.categories.findById(2L)).willReturn(Optional.of(category(2L, "Software")));
 
-		ProductResponse response = this.service.update(10L, new ProductRequest("HW-0001", "Mechanical Keyboard",
-				"Tenkeyless", new BigDecimal("79.99"), 40, 2L));
+		ProductResponse response = this.service.update(10L, new ProductRequest(List.of("HW-0001"),
+				"Mechanical Keyboard", "Tenkeyless", new BigDecimal("79.99"), 40, 2L));
 
 		assertThat(response.categoryId()).isEqualTo(2L);
 		assertThat(response.categoryName()).isEqualTo("Software");
@@ -154,10 +181,26 @@ class ProductServiceTest {
 	}
 
 	@Test
+	void shouldReplaceTheWholeSkuSet_whenUpdateChangesTheCodes() {
+		Product existing = product(10L, category(1L, "Hardware"), "HW-0001", "HW-0001-B");
+		given(this.products.findById(10L)).willReturn(Optional.of(existing));
+		given(this.skus.existsByCodeAndProduct_IdNot(any(), anyLong())).willReturn(false);
+
+		ProductResponse response = this.service.update(10L,
+				new ProductRequest(List.of("HW-0001", "HW-0001-EU"), "Mechanical Keyboard", "Tenkeyless",
+						new BigDecimal("89.99"), 42, 1L));
+
+		assertThat(response.skus()).containsExactly("HW-0001", "HW-0001-EU");
+		// The clear has to reach the database before the new rows are inserted, or the unique
+		// constraint on a retained code would be violated by the insert landing first.
+		then(this.products).should().flush();
+	}
+
+	@Test
 	void shouldNotLookUpCategory_whenCategoryIdIsUnchanged() {
 		given(this.products.findById(10L))
-			.willReturn(Optional.of(product(10L, "HW-0001", category(1L, "Hardware"))));
-		given(this.products.existsBySkuAndIdNot("HW-0001", 10L)).willReturn(false);
+			.willReturn(Optional.of(product(10L, category(1L, "Hardware"), "HW-0001")));
+		given(this.skus.existsByCodeAndProduct_IdNot("HW-0001", 10L)).willReturn(false);
 
 		ProductResponse response = this.service.update(10L, REQUEST);
 
@@ -168,8 +211,8 @@ class ProductServiceTest {
 	@Test
 	void shouldThrowConflict_whenUpdatedSkuBelongsToAnotherProduct() {
 		given(this.products.findById(10L))
-			.willReturn(Optional.of(product(10L, "HW-0001", category(1L, "Hardware"))));
-		given(this.products.existsBySkuAndIdNot("HW-0001", 10L)).willReturn(true);
+			.willReturn(Optional.of(product(10L, category(1L, "Hardware"), "HW-0001")));
+		given(this.skus.existsByCodeAndProduct_IdNot("HW-0001", 10L)).willReturn(true);
 
 		assertThatThrownBy(() -> this.service.update(10L, REQUEST)).isInstanceOf(ConflictException.class)
 			.hasMessage("A product with SKU 'HW-0001' already exists");
@@ -186,12 +229,13 @@ class ProductServiceTest {
 	@Test
 	void shouldThrowNotFound_whenMovingProductToUnknownCategory() {
 		given(this.products.findById(10L))
-			.willReturn(Optional.of(product(10L, "HW-0001", category(1L, "Hardware"))));
-		given(this.products.existsBySkuAndIdNot("HW-0001", 10L)).willReturn(false);
+			.willReturn(Optional.of(product(10L, category(1L, "Hardware"), "HW-0001")));
+		given(this.skus.existsByCodeAndProduct_IdNot("HW-0001", 10L)).willReturn(false);
 		given(this.categories.findById(99L)).willReturn(Optional.empty());
 
-		assertThatThrownBy(() -> this.service.update(10L, new ProductRequest("HW-0001", "Mechanical Keyboard",
-			"Tenkeyless", new BigDecimal("89.99"), 42, 99L))).isInstanceOf(NotFoundException.class)
+		assertThatThrownBy(() -> this.service.update(10L, new ProductRequest(List.of("HW-0001"),
+				"Mechanical Keyboard", "Tenkeyless", new BigDecimal("89.99"), 42, 99L)))
+			.isInstanceOf(NotFoundException.class)
 			.hasMessage("Category 99 not found");
 	}
 
@@ -220,15 +264,11 @@ class ProductServiceTest {
 		return category;
 	}
 
-	private static Product product(long id, String sku, Category category) {
-		Product product = new Product(sku, "Mechanical Keyboard", "Tenkeyless", new BigDecimal("89.99"), 42, category);
-		ReflectionTestUtils.setField(product, "id", id);
-		return product;
-	}
-
-	private static Product product(long id, Product template, Category category) {
-		Product product = new Product(template.getSku(), template.getName(), template.getDescription(),
-				template.getPrice(), template.getQuantityInStock(), category);
+	private static Product product(long id, Category category, String... skuCodes) {
+		Product product = new Product("Mechanical Keyboard", "Tenkeyless", new BigDecimal("89.99"), 42, category);
+		for (String code : skuCodes) {
+			product.addSku(code);
+		}
 		ReflectionTestUtils.setField(product, "id", id);
 		return product;
 	}

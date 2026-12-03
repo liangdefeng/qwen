@@ -194,7 +194,9 @@ class CategoryApiTest {
 	@Test
 	void refusesToDeleteCategoryThatStillHasProducts() throws Exception {
 		Category saved = this.categories.save(new Category("Hardware", null));
-		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, saved));
+		Product keyboard = new Product("Keyboard", null, new BigDecimal("89.99"), 42, saved);
+		keyboard.addSku("HW-0001");
+		this.products.save(keyboard);
 
 		// Empty the persistence context so the delete is issued against the database, the way
 		// a separate HTTP request would. Leaving the product managed here would make Hibernate

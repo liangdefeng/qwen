@@ -110,7 +110,7 @@ class SecurityApiTest {
 			.perform(post("/api/products").with(httpBasic("viewer", PASSWORD))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-						{"sku": "HW-0001", "name": "Keyboard", "price": 89.99, "quantityInStock": 42,
+						{"skus": ["HW-0001"], "name": "Keyboard", "price": 89.99, "quantityInStock": 42,
 						 "categoryId": 1}
 						"""))
 			.andExpect(status().isForbidden());

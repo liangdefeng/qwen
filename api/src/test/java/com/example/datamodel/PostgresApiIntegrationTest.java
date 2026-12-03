@@ -164,11 +164,13 @@ class PostgresApiIntegrationTest {
 		this.mockMvc
 			.perform(post("/api/products").contentType(MediaType.APPLICATION_JSON)
 				.content("""
-						{"sku": "HW-0001", "name": "Mechanical Keyboard", "description": "Tenkeyless",
-						 "price": 89.99, "quantityInStock": 42, "categoryId": %d}
+						{"skus": ["HW-0001", "HW-0001-B"], "name": "Mechanical Keyboard",
+						 "description": "Tenkeyless", "price": 89.99, "quantityInStock": 42, "categoryId": %d}
 						""".formatted(hardware.getId())))
 			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.sku").value("HW-0001"))
+			.andExpect(jsonPath("$.skus.length()").value(2))
+			.andExpect(jsonPath("$.skus[0]").value("HW-0001"))
+			.andExpect(jsonPath("$.skus[1]").value("HW-0001-B"))
 			.andExpect(jsonPath("$.price").value(89.99))
 			.andExpect(jsonPath("$.quantityInStock").value(42))
 			.andExpect(jsonPath("$.categoryId").value(hardware.getId().intValue()))
@@ -179,7 +181,9 @@ class PostgresApiIntegrationTest {
 	@Test
 	void shouldRejectDeletingCategoryThatStillHasProducts_whenRunningOnPostgres() throws Exception {
 		Category hardware = this.categories.save(new Category("Hardware", null));
-		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, hardware));
+		Product keyboard = new Product("Keyboard", null, new BigDecimal("89.99"), 42, hardware);
+		keyboard.addSku("HW-0001");
+		this.products.save(keyboard);
 
 		// Issue the delete against the database rather than against entities this test still holds,
 		// so PostgreSQL's foreign key constraint is what rejects it.
@@ -199,13 +203,23 @@ class PostgresApiIntegrationTest {
 	@Test
 	void shouldReturnAPagedModel_whenListingProductsOnPostgres() throws Exception {
 		Category hardware = this.categories.save(new Category("Hardware", null));
-		this.products.save(new Product("HW-0001", "Keyboard", null, new BigDecimal("89.99"), 42, hardware));
-		this.products.save(new Product("HW-0002", "Monitor", null, new BigDecimal("429.00"), 15, hardware));
+		// Two SKUs each, deliberately: this is the join-multiplier case. If skus were fetched in
+		// the paged query's @EntityGraph, the limit would be applied to the joined rows and a page
+		// of one would come back holding part of a product rather than one whole product.
+		Product keyboard = new Product("Keyboard", null, new BigDecimal("89.99"), 42, hardware);
+		keyboard.addSku("HW-0001");
+		keyboard.addSku("HW-0001-B");
+		Product monitor = new Product("Monitor", null, new BigDecimal("429.00"), 15, hardware);
+		monitor.addSku("HW-0002");
+		monitor.addSku("HW-0002-B");
+		this.products.save(keyboard);
+		this.products.save(monitor);
 
 		this.mockMvc.perform(get("/api/products").param("size", "1"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.content.length()").value(1))
-			.andExpect(jsonPath("$.content[0].sku").value("HW-0001"))
+			.andExpect(jsonPath("$.content[0].skus.length()").value(2))
+			.andExpect(jsonPath("$.content[0].skus[0]").value("HW-0001"))
 			.andExpect(jsonPath("$.page.size").value(1))
 			.andExpect(jsonPath("$.page.number").value(0))
 			.andExpect(jsonPath("$.page.totalElements").value(2))

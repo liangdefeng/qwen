@@ -11,14 +11,28 @@ insert into categories (name, description) values
     ('Software',    'Licences and downloadable products'),
     ('Accessories', 'Cables, adapters and peripherals');
 
-insert into products (sku, name, description, price, quantity_in_stock, category_id, created_at, updated_at) values
-    ('HW-0001', 'Mechanical Keyboard',   'Tenkeyless layout with hot-swappable switches',  89.99,  42, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('HW-0002', '27in 4K Monitor',       'IPS panel, 144Hz refresh rate',                 429.00,  15, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('HW-0003', 'USB-C Docking Station', 'Dual display output, 100W passthrough charging', 179.50,   8, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('SW-0001', 'IDE Licence (1 year)',  'Single-user subscription, includes updates',     149.00, 500, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('SW-0002', 'Database Server',       'Perpetual single-instance licence',             1299.00,   3, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('AC-0001', 'USB-C Cable 2m',        'Braided, 240W rated',                             19.99, 240, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('AC-0002', 'Laptop Stand',          'Aluminium, adjustable height',                    45.00,  60, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+insert into products (name, description, price, quantity_in_stock, category_id, created_at, updated_at) values
+    ('Mechanical Keyboard',   'Tenkeyless layout with hot-swappable switches',  89.99,  42, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('27in 4K Monitor',       'IPS panel, 144Hz refresh rate',                 429.00,  15, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('USB-C Docking Station', 'Dual display output, 100W passthrough charging', 179.50,   8, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('IDE Licence (1 year)',  'Single-user subscription, includes updates',     149.00, 500, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('Database Server',       'Perpetual single-instance licence',             1299.00,   3, 2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('USB-C Cable 2m',        'Braided, 240W rated',                             19.99, 240, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    ('Laptop Stand',          'Aluminium, adjustable height',                    45.00,  60, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+-- A product carries one or more SKUs. Most have a single code; the keyboard and the docking
+-- station also carry an alternate, so the seed data exercises the one-to-many instead of leaving
+-- it indistinguishable from a one-to-one. product_id is selected by name rather than by number,
+-- so this does not depend on the order H2 assigns identities in and runs unchanged on PostgreSQL.
+insert into product_skus (code, product_id) select 'HW-0001',    id from products where name = 'Mechanical Keyboard';
+insert into product_skus (code, product_id) select 'HW-0001-B',  id from products where name = 'Mechanical Keyboard';
+insert into product_skus (code, product_id) select 'HW-0002',    id from products where name = '27in 4K Monitor';
+insert into product_skus (code, product_id) select 'HW-0003',    id from products where name = 'USB-C Docking Station';
+insert into product_skus (code, product_id) select 'HW-0003-EU', id from products where name = 'USB-C Docking Station';
+insert into product_skus (code, product_id) select 'SW-0001',    id from products where name = 'IDE Licence (1 year)';
+insert into product_skus (code, product_id) select 'SW-0002',    id from products where name = 'Database Server';
+insert into product_skus (code, product_id) select 'AC-0001',    id from products where name = 'USB-C Cable 2m';
+insert into product_skus (code, product_id) select 'AC-0002',    id from products where name = 'Laptop Stand';
 
 -- Access control seed data.
 --
