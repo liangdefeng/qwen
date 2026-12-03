@@ -90,6 +90,10 @@ than `SecurityApiTest` would notice.
 | `/api/categories/**` | `hasAuthority("category:write")` |
 | `GET /api/products`, `GET /api/products/*` | `hasAuthority("product:read")` |
 | `/api/products/**` | `hasAuthority("product:write")` |
+| `GET /api/customers`, `GET /api/customers/*` | `hasAuthority("customer:read")` |
+| `/api/customers/**` | `hasAuthority("customer:write")` |
+| `GET /api/orders`, `GET /api/orders/*` | `hasAuthority("order:read")` |
+| `/api/orders/**` | `hasAuthority("order:write")` — this catch-all is what covers `PUT /api/orders/{id}/status` |
 | `GET /api/permissions`, `GET /api/permissions/*` | `hasAuthority("permission:read")` |
 | `/api/permissions/**` | `hasAuthority("permission:write")` |
 | `GET /api/groups`, `GET /api/groups/*` | `hasAuthority("group:read")` |

@@ -80,10 +80,11 @@ against the jars with `javap`: that Boot 4.1.3's `H2ConsoleAutoConfiguration` de
 
 **Where these documents contradict `README.md` or `QWEN.md`, these documents are the more recent
 reading** — and the discrepancy is itself recorded, in
-[Known Gaps](11-known-gaps-and-risks.md#g-8-search-exists-on-categories-only) (the README claims
-`GET /api/groups` accepts `?search=`; it does not) and
+[Known Gaps](11-known-gaps-and-risks.md#g-8-search-exists-on-categories-and-customers-only) (only
+categories and customers accept `?search=`; the rest silently ignore it) and
 [G-10](11-known-gaps-and-risks.md#g-10-dead-configuration-and-stale-comments-from-the-split) (stale
-text left behind by the module split). Nothing was silently "corrected" in the other files.
+text left behind by the module split). The `README.md` claim that `GET /api/groups` accepted
+`?search=` was **corrected on 2026-12-03** rather than left standing as a contradiction.
 
 ## Keeping these documents true
 

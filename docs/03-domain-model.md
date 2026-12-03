@@ -2,14 +2,19 @@
 
 ## 3.1 Overview
 
-Two independent clusters share one database and no code:
+Three independent clusters share one database and no code:
 
-- **Catalogue** — what is sold. `Category` (one) → `Product` (many).
+- **Catalogue** — what is sold. `Category` (one) → `Product` (many) → `ProductSku` (many).
+- **Orders** — who bought it. `Customer` (one) → `Order` (many) → `OrderItem` (many) → `Product`.
 - **Access control** — who may do what. `User` ↔ `Role` ↔ `Permission`, plus `Group` ↔ `Role`.
 
 ```mermaid
 erDiagram
     CATEGORY ||--o{ PRODUCT : "category_id (owning side: Product)"
+    PRODUCT ||--o{ PRODUCT_SKU : "product_id (owning side: ProductSku)"
+    CUSTOMER ||--o{ ORDER : "customer_id (owning side: Order)"
+    ORDER ||--o{ ORDER_ITEM : "order_id (owning side: OrderItem)"
+    PRODUCT ||--o{ ORDER_ITEM : "product_id (owning side: OrderItem)"
     USER }o--o{ ROLE : "user_roles (owning side: User)"
     ROLE }o--o{ PERMISSION : "role_permissions (owning side: Role)"
     GROUP }o--o{ ROLE : "group_roles (owning side: Group)"
@@ -21,7 +26,6 @@ erDiagram
     }
     PRODUCT {
         bigint id PK
-        varchar_64 sku "not null, unique"
         varchar_200 name "not null"
         varchar_1000 description
         decimal_12_2 price "not null"
@@ -29,6 +33,31 @@ erDiagram
         bigint category_id FK "not null"
         timestamp created_at "not null"
         timestamp updated_at "not null"
+    }
+    PRODUCT_SKU {
+        bigint id PK
+        varchar_64 code "not null, unique"
+        bigint product_id FK "not null"
+    }
+    CUSTOMER {
+        bigint id PK
+        varchar_200 name "not null"
+        varchar_255 email "not null, unique"
+        varchar_500 shipping_address
+    }
+    ORDER {
+        bigint id PK
+        bigint customer_id FK "not null"
+        varchar_20 status "not null, enum name"
+        timestamp created_at "not null, the placement time"
+        timestamp updated_at "not null"
+    }
+    ORDER_ITEM {
+        bigint id PK
+        bigint order_id FK "not null"
+        bigint product_id FK "not null"
+        int quantity "not null"
+        decimal_12_2 unit_price "not null, snapshot at placement"
     }
     USER {
         bigint id PK
@@ -91,7 +120,6 @@ need a backfill.
 | Column | Type | Constraints |
 | --- | --- | --- |
 | `id` | `BIGINT` | PK, identity |
-| `sku` | `VARCHAR(64)` | not null, unique |
 | `name` | `VARCHAR(200)` | not null |
 | `description` | `VARCHAR(1000)` | nullable |
 | `price` | `DECIMAL(12,2)` | not null |
@@ -99,6 +127,56 @@ need a backfill.
 | `category_id` | `BIGINT` | not null, FK → `categories(id)` |
 | `created_at` | `TIMESTAMP` | not null, set on insert |
 | `updated_at` | `TIMESTAMP` | not null, set on insert and update |
+
+### `product_skus`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `BIGINT` | PK, identity |
+| `code` | `VARCHAR(64)` | not null, **unique** |
+| `product_id` | `BIGINT` | not null, FK → `products(id)` |
+
+A product carries one or more SKUs. The uniqueness guarantee the old `products.sku` column gave
+moved here rather than being relaxed, and it is still **global** — two products may not share a code.
+Rows are removed with their product by `orphanRemoval`.
+
+### `customers`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `BIGINT` | PK, identity |
+| `name` | `VARCHAR(200)` | not null |
+| `email` | `VARCHAR(255)` | not null, **unique** |
+| `shipping_address` | `VARCHAR(500)` | nullable |
+
+`email` is the natural key. `name` is deliberately not unique — two customers may share one.
+
+### `orders`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `BIGINT` | PK, identity |
+| `customer_id` | `BIGINT` | not null, FK → `customers(id)` |
+| `status` | `VARCHAR(20)` | not null — `PENDING`, `PAID`, `SHIPPED`, `CANCELLED` |
+| `created_at` | `TIMESTAMP` | not null, set on insert — **this is the placement time** |
+| `updated_at` | `TIMESTAMP` | not null, set on insert and update |
+
+The table is `orders` because `order` is reserved in SQL. `status` is `@Enumerated(STRING)`, so the
+values stay readable and adding a state cannot silently renumber existing rows. There is no `total`
+column: the total is derived from the lines, so it cannot disagree with them.
+
+### `order_items`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | `BIGINT` | PK, identity |
+| `order_id` | `BIGINT` | not null, FK → `orders(id)` |
+| `product_id` | `BIGINT` | not null, FK → `products(id)` |
+| `quantity` | `INT` | not null |
+| `unit_price` | `DECIMAL(12,2)` | not null — snapshot taken at placement |
+
+`unit_price` is copied from the product when the order is placed, not read live. Without that,
+repricing a product would silently rewrite the value of every historical order containing it.
 
 ### `users`
 
@@ -150,28 +228,40 @@ All three are plain two-column tables with non-null foreign keys, created by Hib
 
 ## 3.4 Association rules
 
-**Only the owning side is mapped.** `Product.category`, `User.roles`, `Role.permissions`,
-`Group.roles`. There is no `Category.products`, no `Role.users`, no `Permission.roles`, no
-`Role.groups`. This is a hard rule with two reasons:
+**Across packages, only the owning side is mapped.** `Product.category`, `Order.customer`,
+`User.roles`, `Role.permissions`, `Group.roles`. There is no `Category.products`, no
+`Customer.orders`, no `Role.users`, no `Permission.roles`, no `Role.groups`. This is a hard rule with
+two reasons:
 
 1. An inverse collection means the `category` package must import from `product`, creating a cycle in
    a graph that is currently acyclic.
 2. Every inverse collection is another lazy-load hazard and another query.
 
-**Everything is `FetchType.LAZY`.** The `@ManyToOne` on `Product.category` and all three
-`@ManyToMany` associations. Eager loading is achieved where it is needed by `@EntityGraph` on the
-specific finder, not by the mapping — see
+**Within a package the rule has nothing to bite on.** `Product` ↔ `ProductSku` and `Order` ↔
+`OrderItem` are mapped on both sides: the parent needs the collection to cascade and to render, and
+the child needs the back-reference for the parent's `mappedBy` to resolve. Both children live in the
+parent's package, so no boundary is crossed and nothing cycles.
+
+**`OrderItem.product` is the one association reaching back into another aggregate**, which is why the
+dependency runs `order` → `product` and never the reverse: `Product` holds no collection of order
+lines, so deleting a product does not require knowing about orders.
+
+**Everything is `FetchType.LAZY`.** The `@ManyToOne` on `Product.category` and `Order.customer`, the
+two parent→child `@OneToMany` collections, and all three `@ManyToMany` associations. Eager loading is
+achieved where it is needed by `@EntityGraph` on the specific finder, not by the mapping — see
 [06-persistence-design](06-persistence-design.md#64-fetch-strategy-and-n1-avoidance).
 
 **Collections are `LinkedHashSet`,** initialised at field declaration, and exposed only through their
 getter — there is no setter. A service replaces an association by `clear()` then `addAll(resolved)`,
-so insertion order from the request survives into the response.
+so insertion order from the request survives into the response. The single exception is
+`ProductService.replaceSkus`, which has to `flush()` between the clear and the re-add — see
+[06-persistence-design](06-persistence-design.md#write-ordering-inserts-are-flushed-before-collection-removes).
 
 ## 3.5 Invariants
 
 | Invariant | Enforced by | Failure mode |
 | --- | --- | --- |
-| `Category.name`, `Product.sku`, `User.username`, `Role.name`, `Permission.name`, `Group.name` are unique | **Twice**: a service pre-check (`existsBy…` / `existsBy…AndIdNot`) and a database unique constraint | Pre-check → `409` with a readable message; constraint → `409` via `DataIntegrityViolationException` |
+| `Category.name`, `ProductSku.code`, `Customer.email`, `User.username`, `Role.name`, `Permission.name`, `Group.name` are unique | **Twice**: a service pre-check (`existsBy…` / `existsBy…AndIdNot`) and a database unique constraint | Pre-check → `409` with a readable message; constraint → `409` via `DataIntegrityViolationException` |
 | A product always belongs to a category | `@ManyToOne(optional = false)`, `category_id` not null, `ProductRequest.categoryId` `@NotNull`, and a service lookup that 404s on an unknown id | `404 Category <id> not found` |
 | Passwords are stored only as BCrypt hashes | `UserService` hashes through the injected `PasswordEncoder`; `UserResponse` has no password field; `User.passwordHash` is never serialized | — |
 | A password is 8–72 characters | `@Size(min = 8, max = 72)` on both user request records | `400` |
@@ -179,6 +269,14 @@ so insertion order from the request survives into the response.
 | `price` is positive, at most 10 integer digits and 2 fraction digits | `@Positive @Digits(integer = 10, fraction = 2)` | `400` |
 | `quantityInStock` is not negative | `@PositiveOrZero` | `400` |
 | Deleting a still-referenced row is refused | Foreign key, surfaced inside the transaction by an explicit `flush()` | `409` |
+| A product carries at least one SKU, each non-blank and ≤ 64 characters | `@NotEmpty` on `ProductRequest.skus` with container-element `@NotBlank @Size(max = 64)` | `400`, keyed `skus[<index>]` |
+| A SKU code belongs to at most one product | `ProductSkuRepository.existsByCode` / `existsByCodeAndProduct_IdNot`, plus the unique constraint. A code repeated *within* one request is caught too, so the message names it | `409` |
+| An order belongs to an existing customer, and every line to an existing product | `OrderService.place` resolves each inside one transaction, so a later missing product rolls back the decrements already applied to earlier lines | `404` naming the missing id |
+| An order line's price is fixed at placement | `OrderItem.unitPrice` is snapshotted from the product; `OrderItemRequest` has **no** price field, so a client cannot name one | a smuggled `unitPrice` is ignored |
+| Stock never goes negative | checked before each decrement, and the decrement happens before the next line is checked — so two lines for one product cannot together oversell it | `409 Insufficient stock for product '<name>': requested N, available M` |
+| Status moves only along permitted edges | `OrderService.ALLOWED_TRANSITIONS`; `SHIPPED` and `CANCELLED` are terminal | `409 An order cannot move from X to Y` |
+| Cancelling returns stock exactly once | only the transition to `CANCELLED` restores stock, and a second cancellation is refused rather than inflating inventory | `409` |
+| Only a cancelled order can be deleted | `OrderService.delete` — a paid or shipped order is a financial record | `409` |
 
 ### The 72-character ceiling
 
@@ -203,13 +301,24 @@ violation surfaces at commit time — after a `204` has already been written to 
 | Service | Flushes after delete? | Why |
 | --- | --- | --- |
 | `CategoryService` | **yes** | products reference it |
+| `ProductService` | **yes** | `order_items` references it |
+| `CustomerService` | **yes** | orders reference it |
 | `RoleService` | **yes** | `user_roles` references it |
 | `PermissionService` | **yes** | `role_permissions` references it |
 | `GroupService` | no | it owns `group_roles` and nothing references `groups` |
-| `ProductService` | no | nothing references `products` |
+| `OrderService` | no | it owns `order_items` through `orphanRemoval`, and nothing references `orders` |
 | `UserService` | no | nothing foreign-keys onto `users` |
 
-The three flushes are load-bearing, not noise, and each carries a comment saying so.
+The five flushes are load-bearing, not noise, and each carries a comment saying so.
+
+> **`ProductService` did not flush until the order aggregate landed.** Nothing referenced `products`
+> before `order_items.product_id` existed, so omitting the flush was correct at the time and became a
+> bug the moment it stopped being correct: deleting an ordered product would have written a `204` and
+> then failed at commit. Adding an aggregate can silently change the delete semantics of an existing
+> one — **when you add a foreign key, re-read this table.**
+
+Deleting a **product** cascades to its SKUs, and deleting an **order** cascades to its items, both via
+`orphanRemoval`; neither leaves orphaned child rows holding a unique code or a dangling line.
 
 Deleting a **group** unlinks its roles but never deletes them — the join rows are owned by `Group`, so
 removing the group removes only the links.
@@ -255,10 +364,17 @@ authorities = [ CATALOGUE_EDITOR→ROLE_CATALOGUE_EDITOR, category:read, categor
 | --- | --- |
 | 3 categories | Hardware, Software, Accessories |
 | 7 products | 3 hardware, 2 software, 2 accessories |
-| 12 permissions | `category|product|permission|group|role|user` × `read|write` |
-| 3 roles | `ADMIN` (all 12), `CATALOGUE_EDITOR` (4), `READER` (2) |
+| 9 product SKUs | one per product, plus an alternate for the keyboard (`HW-0001-B`) and the docking station (`HW-0003-EU`), so the seed exercises the one-to-many rather than leaving it looking like a one-to-one |
+| 3 customers | Ada Lovelace, Grace Hopper, Alan Turing |
+| 3 orders / 5 lines | one `PAID`, one `PENDING`, one `SHIPPED` |
+| 16 permissions | `category|product|customer|order|permission|group|role|user` × `read|write` |
+| 3 roles | `ADMIN` (all 16), `CATALOGUE_EDITOR` (8), `READER` (4) |
 | 3 groups | `CATALOGUE_TEAM` {CATALOGUE_EDITOR, READER}, `AUDITORS` {READER}, `SUPERVISORS` {ADMIN, READER} |
 | 4 users | `admin`, `editor`, `viewer`, `ui-service` |
+
+> Seeding an order does **not** re-run the stock decrement that placing one through the API performs,
+> so the seeded `quantity_in_stock` figures are taken as already current. The seeded orders are
+> history, not an input to inventory.
 
 Design points worth preserving when editing it:
 

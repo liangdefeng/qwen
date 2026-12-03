@@ -13,6 +13,10 @@ graph TB
             CAT[category]
             PROD[product]
         end
+        subgraph "orders"
+            CUST[customer]
+            ORD[order]
+        end
         subgraph "access control"
             USR[user]
             ROL[role]
@@ -36,6 +40,8 @@ graph TB
     end
 
     PROD --> CAT
+    ORD --> CUST
+    ORD --> PROD
     USR --> ROL
     ROL --> PERM
     GRP --> ROL
@@ -101,7 +107,9 @@ every login fails — there is no cached or local fallback by design.
 
 ## 2.4 The aggregate package shape
 
-Six aggregates exist, each with the same six-part structure. Copy it when adding an entity.
+Eight aggregates exist, each with the same six-part structure. Copy it when adding an entity. Two
+carry extra files: `product/` adds `ProductSku` and its repository, and `order/` adds the `OrderItem`
+entity, the `OrderStatus` enum and a second request record for the status sub-resource.
 
 ```
 com.example.datamodel.<thing>/
@@ -232,14 +240,20 @@ Detail and the two coverage-driven constraints on how a view may be written:
 
 ## 2.8 Dependency rules to preserve
 
-1. **Never add an inverse collection.** `Category` has no `products`, `Role` has no `users`,
-   `Permission` has no `roles`, `Role` has no `groups`. Adding one creates a package cycle and breaks
-   the rule that only the owning side of an association is mapped.
+1. **Never add an inverse collection across a package boundary.** `Category` has no `products`,
+   `Customer` has no `orders`, `Product` has no `orderItems`, `Role` has no `users`, `Permission` has
+   no `roles`, `Role` has no `groups`. Adding one creates a package cycle and breaks the rule that
+   only the owning side of an association is mapped. **Within** a package the rule has nothing to bite
+   on, and is deliberately not applied: `Product` ↔ `ProductSku` and `Order` ↔ `OrderItem` are mapped
+   on both sides, because the parent needs the collection to cascade and the child needs the
+   back-reference for `mappedBy` to resolve.
 2. **Never let an entity leave a service.** Controllers receive and return records only.
 3. **Never let `ui` depend on `api`.** Not for convenience, not for a single record.
 4. **`security` may depend on `user`; `user` may not depend on `security`.** The `PasswordEncoder`
    `UserService` injects is a Spring Security *crypto* type, which is the accepted exception — it is a
    library interface, not the `security` package.
 5. **Cross-aggregate reads go through the other aggregate's repository**, injected into the service
-   (`ProductService` takes `CategoryRepository`). There is no facade layer above the aggregates, and
-   adding one is not planned.
+   (`ProductService` takes `CategoryRepository`; `OrderService` takes both `CustomerRepository` and
+   `ProductRepository`). There is no facade layer above the aggregates, and adding one is not planned.
+   This is also why the dependency runs `order` → `product` and never the reverse: an order line knows
+   its product, but a product does not know its order lines.

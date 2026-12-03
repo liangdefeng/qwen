@@ -23,7 +23,7 @@ Context file for Qwen Code sessions working in `/home/liangdf/qwen`.
 ## Build & Test Commands
 
 - **Compile & Package:** `./mvnw clean package -DskipTests` — produces `api/target/api-*.jar` and `ui/target/ui-*.jar`
-- **Run All Tests:** `./mvnw test` — **296 tests, all passing** (268 in `api`, 28 in `ui`)
+- **Run All Tests:** `./mvnw test` — **297 tests, all passing** (269 in `api`, 28 in `ui`)
 - **Run One Module:** `./mvnw -pl api test` or `./mvnw -pl ui test`
 - **Run Single Test Class:** `./mvnw -pl api test -Dtest=ProductApiTest`
 - **Tests + coverage gate:** `./mvnw verify` — runs both modules and **fails unless every counter is at 100% in each module separately**. This is the command to trust.
@@ -138,10 +138,10 @@ between requests.
 
 ## Testing Standards
 
-**296 tests across the two modules — 268 in `api`, 28 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
+**297 tests across the two modules — 269 in `api`, 28 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
 
 - **Unit Tests (111):** JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`) for service-layer logic **without loading the Spring context** — `CategoryServiceTest` (13), `ProductServiceTest` (17), `CustomerServiceTest` (11), `OrderServiceTest` (17), `PermissionServiceTest` (11), `RoleServiceTest` (13), `RoleResolverTest` (4), `GroupServiceTest` (12), `UserServiceTest` (13). `PasswordEncoder` is a mock here, so these assert hashing is *delegated*, not re-implement BCrypt.
-- **API tests (117):** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional` with MockMvc — `CategoryApiTest` (13), `ProductApiTest` (14), `CustomerApiTest` (14), `OrderApiTest` (18), `PermissionApiTest` (12), `RoleApiTest` (14), `GroupApiTest` (14), `UserApiTest` (18).
+- **API tests (118):** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional` with MockMvc — `CategoryApiTest` (13), `ProductApiTest` (15), `CustomerApiTest` (14), `OrderApiTest` (18), `PermissionApiTest` (12), `RoleApiTest` (14), `GroupApiTest` (14), `UserApiTest` (18).
 - **Repository slice tests (15):** `@DataJpaTest` — `ProductRepositoryTest` (6), `ProductSkuRepositoryTest` (3), `UserRepositoryTest` (6), covering the derived queries, paging, the `@PrePersist`/`@PreUpdate` timestamp callbacks, the database unique constraints behind the service pre-checks, and via `Hibernate.isInitialized` that the `@EntityGraph` declarations really do load eagerly instead of fanning out into N+1.
 - **Security test (16):** `SecurityApiTest` — the 401/403/200 matrix end to end through the real filter chain, plus authority derivation and de-duplication.
 - **Container tier (7):** `PostgresApiIntegrationTest` — see **Testcontainers** below.
@@ -163,12 +163,12 @@ and CLASS at BUNDLE level. `./mvnw verify` prints `All coverage checks have been
 report lands in `target/site/jacoco/index.html`.
 
 - **There are no exclusions.** Instead of excluding the bootstrap class, `shouldBootstrapApplication_whenMainIsInvoked` calls `main` with `--spring.main.web-application-type=none` and its own `jdbc:h2:mem:bootstrap-probe` database. That isolation matters — a second context running `create-drop` against the shared `datamodel` database would wipe the schema other test contexts are using.
-- **Current status:** **100% in both modules, zero missed** — `api` 3329/3329 instructions, 86/86 branches, 60/60 classes; `ui` 884/884 instructions, 12/12 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
+- **Current status:** **100% in both modules, zero missed** — `api` 3332/3332 instructions, 86/86 branches, 60/60 classes; `ui` 884/884 instructions, 12/12 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
 - **Keep it at 100%:** new code ships with its test in the same change. `./mvnw verify` is the gate.
 - **JaCoCo filters record accessors and generated `equals`/`hashCode`/`toString`** — verified by reading `jacoco.xml`, where a DTO record shows only `<init>` and its `from(...)`. Adding a record is therefore cheap. **Entity accessors are *not* filtered:** every getter and setter on an `@Entity` counts and must be reached by a test, so do not add a setter nothing calls. This is why `ProductSku` declares only `getCode()` and `setProduct(...)` — the two the service and the response mapping actually call. Repository interfaces are not counted at all (no code, and Spring Data's implementation is a runtime proxy).
 - **Lambdas count as separate synthetic methods.** `() -> notFound(id)` is covered only if some test takes that branch; a `stream().filter(x -> …)` predicate is covered only if the stream is non-empty. This is exactly why `RoleService.resolvePermissions`, `UserService.resolveRoles`, `OrderResponse.from` and `ProductService.assertSkusAvailable` are plain `for` loops rather than streams — their branches are reachable without conjuring a non-empty stream.
 - Three gaps here were non-obvious and are worth remembering: `@PreUpdate` only fires if the test actually **flushes** the update (the `@Transactional` API tests roll back without flushing, so the callback never ran); covering a controller's 404 path does **not** cover its happy path; and a `Hibernate.isInitialized` assertion is **worthless unless the test clears the persistence context first** — without `entityManager.clear()`, `findById` returns the very instance `save()` left behind, whose collection is already populated in memory, so the assertion passes whether or not the `@EntityGraph` exists. `ProductRepositoryTest` clears; the older `UserRepositoryTest` does not, so its graph assertions may be passing vacuously.
-- **The gate is independent of the container tier.** `./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (268 run, 0 skipped) and with them skipped (268 run, 7 skipped) — same counters, 3329/3329 instructions, 86/86 branches, 60/60 classes. Re-verified both ways on 2026-12-03. Force the skip path with `-Dtestcontainers.dockerHost=unix:///tmp/not-a-socket` when you need to prove it.
+- **The gate is independent of the container tier.** `./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (269 run, 0 skipped) and with them skipped (269 run, 7 skipped) — same counters, 3332/3332 instructions, 86/86 branches, 60/60 classes. Re-verified both ways on 2026-12-03. Force the skip path with `-Dtestcontainers.dockerHost=unix:///tmp/not-a-socket` when you need to prove it.
 
 ### Testcontainers
 

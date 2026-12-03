@@ -40,8 +40,18 @@ route.
 | GET | `/api/products` | `product:read` | 200 | `categoryId` (optional filter), `page`, `size`, `sort` (default `name`) |
 | GET | `/api/products/{id}` | `product:read` | 200 | — |
 | POST | `/api/products` | `product:write` | 201 + `Location` | — |
-| PUT | `/api/products/{id}` | `product:write` | 200 (may move the product to another category) | — |
-| DELETE | `/api/products/{id}` | `product:write` | 204 | — |
+| PUT | `/api/products/{id}` | `product:write` | 200 (may move the product to another category; **replaces the whole SKU set**) | — |
+| DELETE | `/api/products/{id}` | `product:write` | 204 (409 if order lines reference it) | — |
+| GET | `/api/customers` | `customer:read` | 200 | `search` (optional, case-insensitive substring of `name` **or** `email`), `page`, `size`, `sort` (default `name`) |
+| GET | `/api/customers/{id}` | `customer:read` | 200 | — |
+| POST | `/api/customers` | `customer:write` | 201 + `Location` | — |
+| PUT | `/api/customers/{id}` | `customer:write` | 200 | — |
+| DELETE | `/api/customers/{id}` | `customer:write` | 204 (409 if orders reference it) | — |
+| GET | `/api/orders` | `order:read` | 200 | `customerId` (optional filter), `page`, `size`, `sort` (default `id,desc` — newest first) |
+| GET | `/api/orders/{id}` | `order:read` | 200 | — |
+| POST | `/api/orders` | `order:write` | 201 + `Location` — places the order: validates stock, decrements it, snapshots prices | — |
+| PUT | `/api/orders/{id}/status` | `order:write` | 200 (409 on an illegal move) | — |
+| DELETE | `/api/orders/{id}` | `order:write` | 204 **only if `CANCELLED`**, otherwise 409 | — |
 | GET | `/api/permissions` | `permission:read` | 200 | `page`, `size`, `sort` (default `name`) |
 | GET | `/api/permissions/{id}` | `permission:read` | 200 | — |
 | POST | `/api/permissions` | `permission:write` | 201 + `Location` | — |
@@ -64,12 +74,12 @@ route.
 | DELETE | `/api/users/{id}` | `user:write` | 204 | — |
 | GET | `/api/me` | *none* — authenticated only | 200 | — |
 
-> **`search` exists on categories only.** `GET /api/groups`, `/api/roles`, `/api/permissions`,
-> `/api/users` and `/api/products` accept no search parameter and silently ignore one if sent. The
-> project's own `README.md` claims otherwise for groups — that claim is wrong and is recorded as
-> [gap G-8](11-known-gaps-and-risks.md). Adding `?search=` to the other list endpoints means copying
-> `CategoryRepository.search` plus the controller and service parameter; `ApiClient` in the console
-> already sends it.
+> **`search` exists on categories and customers only.** `GET /api/products`, `/api/orders`,
+> `/api/groups`, `/api/roles`, `/api/permissions` and `/api/users` accept no search parameter and
+> silently ignore one if sent. Adding it means copying `CategoryRepository.search` plus the
+> controller and service parameter — and it is a prerequisite for a console screen, because
+> `ApiClient` always sends `search`. (`README.md` once claimed `?search=` on groups; that claim was
+> corrected rather than implemented — see [gap G-8](11-known-gaps-and-risks.md).)
 
 `/api/me` exists for the console, which has no database and so cannot look a user up. It reads
 straight off the `Authentication` token rather than re-querying, because the token already carries
@@ -92,18 +102,58 @@ exactly the authorities `SecurityUser` derived from the database.
 
 ```jsonc
 // POST / PUT  →  ProductRequest
-{ "sku": "HW-0001",              // required, ≤64, unique
-  "name": "Mechanical Keyboard", // required, ≤200
-  "description": "Tenkeyless",   // optional, ≤1000
-  "price": 89.99,                // required, >0, at most 10 integer + 2 fraction digits
-  "quantityInStock": 42,         // required, ≥0
-  "categoryId": 1 }              // required, must reference an existing category
+{ "skus": ["HW-0001", "HW-0001-B"], // required, ≥1 entry; each non-blank, ≤64, globally unique
+  "name": "Mechanical Keyboard",    // required, ≤200
+  "description": "Tenkeyless",      // optional, ≤1000
+  "price": 89.99,                   // required, >0, at most 10 integer + 2 fraction digits
+  "quantityInStock": 42,            // required, ≥0
+  "categoryId": 1 }                 // required, must reference an existing category
 
-// 200 / 201  ←  ProductResponse   (category flattened to id + name)
-{ "id": 1, "sku": "HW-0001", "name": "Mechanical Keyboard", "description": "Tenkeyless layout",
-  "price": 89.99, "quantityInStock": 42, "categoryId": 1, "categoryName": "Hardware",
+// 200 / 201  ←  ProductResponse   (category flattened to id + name; SKUs sorted)
+{ "id": 1, "skus": ["HW-0001", "HW-0001-B"], "name": "Mechanical Keyboard",
+  "description": "Tenkeyless layout", "price": 89.99, "quantityInStock": 42,
+  "categoryId": 1, "categoryName": "Hardware",
   "createdAt": "2026-11-14T15:15:11.127829Z", "updatedAt": "2026-11-14T15:15:11.127829Z" }
 ```
+
+On `PUT`, `skus` **replaces** the whole set rather than merging into it: a code that stays is
+retained, one that disappears is deleted, one that appears is inserted.
+
+### Customer
+
+```jsonc
+// POST / PUT  →  CustomerRequest
+{ "name": "Ada Lovelace",                  // required, ≤200
+  "email": "ada@example.com",              // required, ≤255, must parse as an email, unique
+  "shippingAddress": "12 Analytical Way" } // optional, ≤500
+
+// 200 / 201  ←  CustomerResponse
+{ "id": 1, "name": "Ada Lovelace", "email": "ada@example.com",
+  "shippingAddress": "12 Analytical Way, London" }
+```
+
+### Order
+
+```jsonc
+// POST  →  OrderRequest. There is no PUT for the whole order, and no price field anywhere:
+// an order's lines and prices are fixed when it is placed.
+{ "customerId": 1,                   // required, must reference an existing customer
+  "items": [ { "productId": 1,       // required, must reference an existing product
+               "quantity": 2 } ] }   // required, ≥1
+
+// 200 / 201  ←  OrderResponse  (customer flattened; unitPrice is the snapshot; total is derived)
+{ "id": 1, "customerId": 1, "customerName": "Ada Lovelace", "status": "PENDING",
+  "items": [ { "productId": 1, "productName": "Mechanical Keyboard", "quantity": 2,
+               "unitPrice": 89.99, "lineTotal": 179.98 } ],
+  "total": 179.98,
+  "createdAt": "2026-12-03T14:50:11.462178Z", "updatedAt": "2026-12-03T14:50:11.462178Z" }
+
+// PUT /api/orders/{id}/status  →  OrderStatusRequest
+{ "status": "PAID" }   // PENDING | PAID | SHIPPED | CANCELLED
+```
+
+A `unitPrice` sent in the request body is ignored rather than rejected — `OrderItemRequest` has no
+such field, so Jackson drops it. That is deliberate: a client must not be able to name its own price.
 
 ### Permission
 
@@ -191,7 +241,7 @@ newer spec number.)
 | --- | --- | --- |
 | 400 | Bean Validation failure | `MethodArgumentNotValidException` → adds an `errors` object keyed by field |
 | 404 | No row matches the id, or a referenced category / permission / role does not exist | `NotFoundException` |
-| 409 | Duplicate `Category.name`, `Product.sku`, `User.username`, `Role.name`, `Permission.name` or `Group.name`; or a delete that violates a foreign key | `ConflictException`, and `DataIntegrityViolationException` as the backstop |
+| 409 | Duplicate `Category.name`, `ProductSku.code`, `Customer.email`, `User.username`, `Role.name`, `Permission.name` or `Group.name`; a delete that violates a foreign key; insufficient stock when placing an order; an illegal order status transition; or deleting an order that is not `CANCELLED` | `ConflictException`, and `DataIntegrityViolationException` as the backstop |
 
 ```json
 { "title": "Bad Request", "status": 400,

@@ -16,7 +16,7 @@ Each entry says what is true, why it matters, and what fixing it would involve.
 | [G-5](#g-5-console-view-authorization-is-unverified) | 🟠 | `@RolesAllowed` denial is never observed at runtime | Console / testing |
 | [G-6](#g-6-401-and-403-return-empty-bodies) | 🟡 | 401/403 are not problem documents | API contract |
 | [G-7](#g-7-no-guard-against-administrative-self-lockout) | 🟠 | An admin can delete or disable their own account, or the last `ADMIN` | Security |
-| [G-8](#g-8-search-exists-on-categories-only) | 🟠 | Only `/api/categories` supports `?search=`; the README claims groups do | API contract / docs |
+| [G-8](#g-8-search-exists-on-categories-and-customers-only) | 🟠 | Only `/api/categories` and `/api/customers` support `?search=`; the rest silently ignore it | API contract / docs |
 | [G-9](#g-9-apicallexception-carries-the-raw-body) | 🟡 | The console shows raw JSON, not the problem document's `detail` | Console |
 | [G-10](#g-10-dead-configuration-and-stale-comments-from-the-split) | 🟡 | Dead `app.api.*` block in the api module; stale comments in three places | Hygiene |
 | [G-11](#g-11-the-console-has-no-paging) | 🟠 | The console can never show more than the API's default first page | Console |
@@ -102,18 +102,21 @@ Nothing stops an administrator from deleting or disabling their own account, or 
 *Fix:* refuse a delete/disable that would remove the caller's own account or the last enabled `ADMIN`,
 as a `409` from `UserService`.
 
-### G-8 `search` exists on categories only
+### G-8 `search` exists on categories and customers only
 
-`CategoryController.findAll` accepts `?search=`; `ProductController` accepts `?categoryId=`; **roles,
-permissions, groups and users accept no filter at all** and silently ignore one. The project's own
-`README.md` states that `GET /api/groups` supports `?search=` — that claim is false.
+`CategoryController.findAll` and `CustomerController.findAll` accept `?search=`; `ProductController`
+accepts `?categoryId=` and `OrderController` accepts `?customerId=`; **roles, permissions, groups and
+users accept no filter at all** and silently ignore one.
 
 This matters more than it looks: `ApiClient.findAll` already sends `search` when the field has text,
 so a future Products or Roles screen built on `CrudView` would appear to filter and would not.
 
-*Fix:* copy `CategoryRepository.search` and the controller/service parameter to each list endpoint,
-then correct `README.md`. Add a test asserting a non-matching term returns an empty page, because the
-silent-ignore failure mode is invisible otherwise.
+*Fix:* copy `CategoryRepository.search` and the controller/service parameter to each list endpoint.
+Add a test asserting a non-matching term returns an empty page, because the silent-ignore failure
+mode is invisible otherwise.
+
+> The `README.md` claim that `GET /api/groups` supported `?search=` — the reason this gap was
+> originally filed — was **corrected rather than implemented** on 2026-12-03. The gap itself stands.
 
 ### G-9 `ApiCallException` carries the raw body
 
@@ -176,8 +179,9 @@ The `test` profile sets `spring.sql.init.mode=never`, so the seed script never r
 It was verified once by starting the application and exercising each account over `curl`.
 
 *Fix:* one `@SpringBootTest` that runs **without** the `never` override (its own profile or an
-explicit property) and asserts the seeded counts — 3 categories, 7 products, 12 permissions, 3 roles,
-3 groups, 4 users — plus that `admin` can authenticate.
+explicit property) and asserts the seeded counts — 3 categories, 7 products, 9 product SKUs,
+3 customers, 3 orders carrying 5 lines between them, 16 permissions, 3 roles, 3 groups, 4 users —
+plus that `admin` can authenticate.
 
 ### G-15 No optimistic locking
 

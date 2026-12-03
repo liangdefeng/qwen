@@ -40,7 +40,7 @@ Two independently deployable applications live in one Maven reactor. They share 
 
 ```bash
 ./mvnw clean verify                                           # build both: tests + 100% coverage gate, per module
-./mvnw test                                                   # 268 api tests + 28 ui tests
+./mvnw test                                                   # 269 api tests + 28 ui tests
 ./mvnw -pl api test -Dtest=ProductApiTest                     # run a single test class
 ./mvnw clean package -DskipTests                              # api/target/api-*.jar and ui/target/ui-*.jar
 
@@ -605,7 +605,7 @@ service layer — they are mapped to response records inside the transaction, wh
 
 ## Tests
 
-296 tests across the two modules — **268 in `api`, 28 in `ui`** — in six tiers:
+297 tests across the two modules — **269 in `api`, 28 in `ui`** — in six tiers:
 
 - **Service unit tests (111)** (`CategoryServiceTest`, `ProductServiceTest`, `CustomerServiceTest`,
   `OrderServiceTest`, `PermissionServiceTest`, `RoleServiceTest`, `RoleResolverTest`,
@@ -617,14 +617,15 @@ service layer — they are mapped to response records inside the transaction, wh
   preserves the stored hash, that the same SKU sent twice in one request is rejected, and the whole
   order lifecycle — stock decrement, price snapshot, the transition table, and that two lines asking
   for the same product cannot between them oversell it. Named `shouldExpectedBehavior_whenCondition`.
-- **API tests (117)** (`CategoryApiTest`, `ProductApiTest`, `CustomerApiTest`, `OrderApiTest`,
+- **API tests (118)** (`CategoryApiTest`, `ProductApiTest`, `CustomerApiTest`, `OrderApiTest`,
   `PermissionApiTest`, `RoleApiTest`, `GroupApiTest`, `UserApiTest`) — `@SpringBootTest` +
   `@AutoConfigureMockMvc` + `@Transactional`, asserting real HTTP status codes, `Location` headers,
   `PagedModel` JSON shape, the `?search=` filter and RFC 9457 error bodies. Each carries a
   class-level `@WithMockUser` granting only the authorities it needs, so the security filter chain
   stays **active** rather than being switched off. `UserApiTest` also asserts the response contains no
   password field and no BCrypt hash; `OrderApiTest` asserts that a `unitPrice` smuggled into the
-  request body is ignored in favour of the product's own.
+  request body is ignored in favour of the product's own; and `ProductApiTest` asserts that deleting a
+  product an order still references is a 409 rather than a 500 at commit time.
 - **Repository slice tests (15)** (`ProductRepositoryTest`, `ProductSkuRepositoryTest`,
   `UserRepositoryTest`) — `@DataJpaTest` against an embedded database, covering the derived queries,
   paging, the `@PrePersist`/`@PreUpdate` timestamp callbacks, the database unique constraint behind
@@ -678,7 +679,7 @@ method and class counters:
 
 Each module reports to `<module>/target/site/jacoco/index.html` and the gate is applied **per
 module**, so neither application can hide behind the other's coverage. Current status: **100% on
-every counter, zero missed, in both** — `api` 3329 instructions / 86 branches / 60 classes, `ui` 884
+every counter, zero missed, in both** — `api` 3332 instructions / 86 branches / 60 classes, `ui` 884
 instructions / 12 branches / 18 classes. Nothing is excluded — including `DataModelApiApplication.main`
 and `UiApplication.main`, which each module's `shouldBootstrapApplication_whenMainIsInvoked`
 exercises on a non-web context so it cannot disturb the other test contexts.
@@ -696,9 +697,9 @@ Two JaCoCo behaviours make this gate easier to hold than it looks:
   testable without conjuring a non-empty stream.
 
 The gate does **not** depend on the container tier: the H2-backed tiers reach 100% on their own, so
-`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (268 run,
-0 skipped) and with them skipped for want of a runtime (268 run, 7 skipped) — same counters either
-way: 3329/3329 instructions, 86/86 branches, 60/60 classes. Re-verified both ways on 2026-12-03.
+`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (269 run,
+0 skipped) and with them skipped for want of a runtime (269 run, 7 skipped) — same counters either
+way: 3332/3332 instructions, 86/86 branches, 60/60 classes. Re-verified both ways on 2026-12-03.
 
 ### Static analysis (SonarQube)
 

@@ -33,7 +33,7 @@ considered. Several were reached by experiment rather than by reasoning alone, a
 ### ADR-001 Feature-per-aggregate packaging
 
 **Context.** The Spring Initializr default is a layered tree: `controller/`, `service/`,
-`repository/`, `model/`. With six aggregates that puts twenty-four related classes in four
+`repository/`, `model/`. With eight aggregates that puts more than fifty related classes in four
 directories, and nothing marks which classes belong together.
 
 **Decision.** One package per aggregate, each with the same six-part shape: entity, repository,
@@ -198,8 +198,9 @@ is installed and the container tier already proves PostgreSQL compatibility.
 
 ### ADR-009 Uniqueness enforced twice
 
-**Context.** `Category.name`, `Product.sku`, `User.username`, `Role.name`, `Permission.name` and
-`Group.name` must be unique, and a violation should produce a message a human can act on.
+**Context.** `Category.name`, `ProductSku.code`, `Customer.email`, `User.username`, `Role.name`,
+`Permission.name` and `Group.name` must be unique, and a violation should produce a message a human
+can act on.
 
 **Decision.** A service pre-check (`existsBy…`, or `existsBy…AndIdNot` on update) throwing
 `ConflictException`, **plus** the database unique constraint, with `ApiExceptionHandler` mapping

@@ -2,27 +2,27 @@
 
 ## 8.1 Numbers
 
-Verified by `./mvnw clean verify` on this worktree: **BUILD SUCCESS**, 223 tests, 0 failures,
+Verified by `./mvnw clean verify` on this worktree: **BUILD SUCCESS**, 297 tests, 0 failures,
 0 errors, 0 skipped, and `All coverage checks have been met` in both modules.
 
 | Module | Tests | Instructions | Branches | Lines | Methods | Classes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `api` | 195 | 2337 / 2337 | 60 / 60 | 486 / 486 | 206 / 206 | 44 / 44 |
+| `api` | 269 | 3332 / 3332 | 86 / 86 | 682 / 682 | 284 / 284 | 60 / 60 |
 | `ui` | 28 | 884 / 884 | 12 / 12 | 167 / 167 | 52 / 52 | 18 / 18 |
-| **Total** | **223** | **100%** | **100%** | **100%** | **100%** | **100%** |
+| **Total** | **297** | **100%** | **100%** | **100%** | **100%** | **100%** |
 
-Complexity counters are also 100% (236/236 and 58/58) though the gate does not require them.
+Complexity counters are also 100% (327/327 and 58/58) though the gate does not require them.
 HTML reports land in `<module>/target/site/jacoco/index.html`.
 
 ## 8.2 The `api` tiers
 
 | Tier | Count | Harness | Classes |
 | --- | --- | --- | --- |
-| Service unit | 80 | JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`), **no Spring context** | `CategoryServiceTest` 13, `ProductServiceTest` 14, `PermissionServiceTest` 11, `RoleServiceTest` 13, `RoleResolverTest` 4, `GroupServiceTest` 12, `UserServiceTest` 13 |
-| API | 81 | `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`, MockMvc through the **real filter chain** | `CategoryApiTest` 13, `ProductApiTest` 10, `PermissionApiTest` 12, `RoleApiTest` 14, `GroupApiTest` 14, `UserApiTest` 18 |
-| Repository slice | 11 | `@DataJpaTest` on an embedded database | `ProductRepositoryTest` 5, `UserRepositoryTest` 6 |
-| Security | 15 | `@SpringBootTest` + MockMvc, **no** class-level mock user | `SecurityApiTest` |
-| Container | 6 | Testcontainers `postgres:18-alpine` + `@ServiceConnection` | `PostgresApiIntegrationTest` |
+| Service unit | 111 | JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`), **no Spring context** | `CategoryServiceTest` 13, `ProductServiceTest` 17, `CustomerServiceTest` 11, `OrderServiceTest` 17, `PermissionServiceTest` 11, `RoleServiceTest` 13, `RoleResolverTest` 4, `GroupServiceTest` 12, `UserServiceTest` 13 |
+| API | 118 | `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`, MockMvc through the **real filter chain** | `CategoryApiTest` 13, `ProductApiTest` 15, `CustomerApiTest` 14, `OrderApiTest` 18, `PermissionApiTest` 12, `RoleApiTest` 14, `GroupApiTest` 14, `UserApiTest` 18 |
+| Repository slice | 15 | `@DataJpaTest` on an embedded database | `ProductRepositoryTest` 6, `ProductSkuRepositoryTest` 3, `UserRepositoryTest` 6 |
+| Security | 16 | `@SpringBootTest` + MockMvc, **no** class-level mock user | `SecurityApiTest` |
+| Container | 7 | Testcontainers `postgres:18-alpine` + `@ServiceConnection` | `PostgresApiIntegrationTest` |
 | Context | 2 | `@SpringBootTest` smoke + a `main()` bootstrap probe | `DataModelApiApplicationTests` |
 
 Each tier is chosen for what only it can prove:
@@ -30,18 +30,26 @@ Each tier is chosen for what only it can prove:
 - **Unit tests** pin down business rules in under a second: not-found and conflict paths, that the
   category lookup is skipped when `categoryId` is unchanged, that an unknown role or permission id
   leaves the entity untouched, that `UserService` *delegates* hashing to `PasswordEncoder` rather
-  than re-implementing it, that omitting a password on update preserves the stored hash.
-  `PasswordEncoder` is a mock here — these tests assert delegation, not BCrypt.
+  than re-implementing it, that omitting a password on update preserves the stored hash, that the
+  same SKU sent twice in one request is rejected, and the whole order lifecycle — stock decrement,
+  price snapshot, the status transition table, and that two lines asking for the same product cannot
+  between them oversell it. `PasswordEncoder` is a mock here — these tests assert delegation, not BCrypt.
 - **API tests** assert real HTTP: status codes, `Location` headers, the `PagedModel` JSON shape, the
   `?search=` filter, RFC 9457 bodies. `UserApiTest` also asserts the response contains no password
-  field and no BCrypt hash.
-- **Repository slices** cover derived queries, paging, the `@PrePersist`/`@PreUpdate` callbacks, and
-  — via `Hibernate.isInitialized` — that the `@EntityGraph` declarations really do load eagerly
-  instead of fanning out into N+1.
+  field and no BCrypt hash; `OrderApiTest` asserts that a `unitPrice` smuggled into the request body
+  is ignored in favour of the product's own.
+- **Repository slices** cover derived queries, paging, the `@PrePersist`/`@PreUpdate` callbacks, the
+  database unique constraint behind the SKU pre-check, and — via `Hibernate.isInitialized` — that the
+  `@EntityGraph` declarations really do load eagerly instead of fanning out into N+1.
+  `ProductRepositoryTest` additionally asserts that a paged find still returns a full page when every
+  row carries several SKUs; that is the regression guard for keeping a to-many out of a paged graph.
 - **`SecurityApiTest`** covers the 401/403/200 matrix end to end, plus authority derivation and
-  de-duplication across two roles sharing a permission.
+  de-duplication across two roles sharing a permission, and the read/write split on the newer
+  resources — a `READER` may `GET /api/customers` but not `POST` to it.
 - **The container tier** proves the JPA mapping — including the generated DDL for all three join
-  tables — holds on PostgreSQL and not only on H2.
+  tables — holds on PostgreSQL and not only on H2. One test round-trips the whole order graph
+  (`orders → order_items → products → categories`) with the `@Enumerated(STRING)` status column and
+  the persisted stock decrement, which is the mapping most likely to be dialect-sensitive.
 
 ## 8.3 The `ui` tiers
 
@@ -107,9 +115,9 @@ instead of lambdas.
 
 ### The gate is independent of the container tier
 
-`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (195 run,
-0 skipped) and with them skipped for want of a runtime (195 run, 6 skipped) — same counters,
-2337/2337 instructions. Force the skip path with
+`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (269 run,
+0 skipped) and with them skipped for want of a runtime (269 run, 7 skipped) — same counters,
+3332/3332 instructions and 86/86 branches. Force the skip path with
 `-Dtestcontainers.dockerHost=unix:///tmp/not-a-socket` to prove it.
 
 ## 8.5 Testcontainers wiring

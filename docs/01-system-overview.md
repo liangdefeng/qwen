@@ -75,7 +75,7 @@ the configuration reaches anywhere that matters.
 
 **In scope**
 
-- CRUD over six aggregates plus `GET /api/me`, all under `/api/**`.
+- CRUD over eight aggregates plus `GET /api/me`, all under `/api/**`.
 - Authentication (HTTP Basic, BCrypt against the `users` table) and authorization (permission names
   derived from roles, matched per URL).
 - A Vaadin console with one working model screen (Categories) and a reusable CRUD screen pattern.

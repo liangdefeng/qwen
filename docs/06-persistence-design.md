@@ -65,7 +65,10 @@ omission rather than an invisible default.
 | --- | --- | --- |
 | `ProductRepository` | `findAll(Pageable)` | `category` |
 | | `findByCategoryId(Long, Pageable)` | `category` |
-| | `findById(Long)` | `category` |
+| | `findById(Long)` | `category`, `skus` |
+| `OrderRepository` | `findAll(Pageable)` | `customer` |
+| | `findByCustomerId(Long, Pageable)` | `customer` |
+| | `findById(Long)` | `customer`, `items`, `items.product` |
 | `UserRepository` | `findByUsername(String)` | `roles`, `roles.permissions` |
 | | `findAll(Pageable)` | `roles` |
 | | `findById(Long)` | `roles` |
@@ -73,6 +76,28 @@ omission rather than an invisible default.
 | | `findById(Long)` | `permissions` |
 | `GroupRepository` | `findAll(Pageable)` | `roles` |
 | | `findById(Long)` | `roles` |
+
+### Why the to-many collections are absent from the paged graphs
+
+`Product.skus` and `Order.items` appear **only** in the `findById` graphs, never in a paged finder.
+Fetching a to-many alongside `firstResult`/`maxResults` makes Hibernate apply the limit to the
+*joined* rows and then de-duplicate in memory — it logs `HHH90003004` and hands back a short page.
+With two SKUs per product, a page of two would come back holding one product.
+
+Both collections are `@BatchSize(size = 100)` instead, so touching them inside the service
+transaction costs **one** extra query for the whole page rather than one per row. A to-one like
+`category` or `customer` has no such problem and stays in every graph.
+
+`ProductRepositoryTest.pagedFindReturnsFullPagesEvenThoughEachProductHasSeveralSkus` exists purely to
+catch a regression here, and the PostgreSQL tier repeats it against a real database.
+
+### `isInitialized` proves nothing unless the persistence context is cleared
+
+`UserRepositoryTest` asserts its graphs with `Hibernate.isInitialized` — but it never clears the
+persistence context, so `findById` returns the very instance `save()` left behind, whose collection
+is already populated in memory. The assertion would pass even with the `@EntityGraph` deleted.
+`ProductRepositoryTest` does it properly: `entityManager.flush()` then `clear()` before reloading.
+**Any new graph assertion must clear first, or it is decoration.**
 
 ### The one that matters most
 
@@ -128,9 +153,16 @@ this.categories.deleteById(id);
 this.categories.flush();
 ```
 
-`CategoryService`, `RoleService` and `PermissionService` do this. `GroupService`, `ProductService` and
-`UserService` deliberately do not — nothing foreign-keys onto `groups`, `products` or `users`, so
-there is no violation to surface. Each flush carries a comment explaining that it is load-bearing.
+`CategoryService`, `ProductService`, `CustomerService`, `RoleService` and `PermissionService` do this.
+`GroupService`, `OrderService` and `UserService` deliberately do not — nothing foreign-keys onto
+`groups`, `orders` or `users`, so there is no violation to surface. Each flush carries a comment
+explaining that it is load-bearing.
+
+> **`ProductService` joined the flushing set only when the order aggregate landed.** Nothing
+> referenced `products` until `order_items.product_id` existed, so omitting the flush was correct and
+> then silently stopped being correct: deleting an ordered product would have written a `204` and
+> failed at commit. Adding a foreign key can change the delete semantics of an aggregate you are not
+> otherwise touching — re-check this list whenever you add one.
 
 `ApiExceptionHandler` maps both paths to 409: `ConflictException` from a service pre-check, and
 `DataIntegrityViolationException` as the backstop for the race the pre-check cannot close.
@@ -141,6 +173,25 @@ there is no violation to surface. Each flush carries a comment explaining that i
 > `TransientPropertyValueException` before the constraint does. After a request that fails at flush
 > time, `clear()` again before querying, because the failed statement is still queued and auto-flush
 > re-runs it.
+
+### Write ordering: inserts are flushed before collection removes
+
+Hibernate's action queue orders entity **inserts ahead of collection removes**. Replacing a child set
+by `clear()` and then re-adding therefore violates a unique constraint on any child present in both
+the old and the new set — the new row is inserted while the old one still exists.
+
+`ProductService.replaceSkus` flushes between the two steps:
+
+```java
+product.getSkus().clear();
+this.products.flush();   // the orphan deletes execute here, before any insert is queued
+codes.forEach(product::addSku);
+```
+
+The alternative is diffing the collection — remove what is gone, add what is new, leave the rest
+untouched. That avoids the churn but costs extra branches, and under a 100% gate every branch needs a
+test. Verified against the running application rather than only under MockMvc: a `PUT` that retains
+`HW-0001` while dropping and adding siblings returns 200.
 
 ## 6.7 Database portability
 
@@ -157,8 +208,8 @@ is **skipped, not failed**. The image tag is pinned explicitly because Testconta
 `DEFAULT_TAG` for PostgreSQL is 9.6.12.
 
 The coverage gate does **not** depend on this tier: `./mvnw -pl api clean verify` passes identically
-with the six PostgreSQL tests running (195 run, 0 skipped) and with them skipped — same counters,
-2337/2337 instructions.
+with the seven PostgreSQL tests running (269 run, 0 skipped) and with them skipped (269 run,
+7 skipped) — same counters, 3332/3332 instructions.
 
 There is still **no PostgreSQL server installed locally, no `postgres` profile and no migrations**.
 Adopting PostgreSQL for real means the driver at `runtime` scope, a profile, and versioned migrations
