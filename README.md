@@ -40,7 +40,7 @@ Two independently deployable applications live in one Maven reactor. They share 
 
 ```bash
 ./mvnw clean verify                                           # build both: tests + 100% coverage gate, per module
-./mvnw test                                                   # 195 api tests + 28 ui tests
+./mvnw test                                                   # 268 api tests + 28 ui tests
 ./mvnw -pl api test -Dtest=ProductApiTest                     # run a single test class
 ./mvnw clean package -DskipTests                              # api/target/api-*.jar and ui/target/ui-*.jar
 
@@ -88,8 +88,8 @@ that matters** — the hashes are committed, and so is the plaintext they corres
 | Username     | Password              | Role               | Can do |
 | ------------ | --------------------- | ------------------ | ------ |
 | `admin`      | `admin-password`      | `ADMIN`            | everything, including user and role administration |
-| `editor`     | `editor-password`     | `CATALOGUE_EDITOR` | read and write categories and products |
-| `viewer`     | `viewer-password`     | `READER`           | read categories and products only |
+| `editor`     | `editor-password`     | `CATALOGUE_EDITOR` | read and write categories, products, customers and orders |
+| `viewer`     | `viewer-password`     | `READER`           | read categories, products, customers and orders — no writes |
 | `ui-service` | `ui-service-password` | `ADMIN`            | **not a person** — the account the console uses for its data calls |
 
 Log in to the console with any of the three human accounts. It verifies the password against the API
@@ -112,7 +112,9 @@ password). It is explicitly `permitAll` in `SecurityConfig`, because Boot 4.1.3 
 ## Data model
 
 ```
-Catalogue:       Category 1 ────< N Product
+Catalogue:       Category 1 ────< N Product 1 ────< N ProductSku
+
+Orders:          Customer 1 ────< N Order 1 ────< N OrderItem >──── 1 Product
 
 Access control:  User  N >────< N Role  N >────< N Permission
                  Group N >────< N Role
@@ -121,9 +123,11 @@ Access control:  User  N >────< N Role  N >────< N Permission
 A group bundles roles, many-to-many in both directions: a group holds several roles, and one role
 can belong to several groups.
 
-Every entity extends `AbstractEntity`, which supplies the `id` column; `Product` and `User` extend
-`AbstractAuditedEntity`, which adds `created_at`/`updated_at` and the `@PrePersist`/`@PreUpdate`
-callbacks. Both live in `com.example.datamodel.persistence` and are `@MappedSuperclass`, so the
+Every entity extends `AbstractEntity`, which supplies the `id` column; `Product`, `User` and `Order`
+extend `AbstractAuditedEntity`, which adds `created_at`/`updated_at` and the `@PrePersist`/`@PreUpdate`
+callbacks. An order's `created_at` therefore *is* its placement time — `@PrePersist` fires exactly
+when the order comes into being, so there is no second column to keep in step with it. Both
+superclasses live in `com.example.datamodel.persistence` and are `@MappedSuperclass`, so the
 generated schema is unchanged — the column names, types and constraints in the tables below were
 re-verified by dumping Hibernate's DDL script after the refactor.
 
@@ -140,7 +144,6 @@ re-verified by dumping Hibernate's DDL script after the refactor.
 | Column            | Type           | Constraints                          |
 | ----------------- | -------------- | ------------------------------------ |
 | `id`              | `BIGINT`       | PK, identity                         |
-| `sku`             | `VARCHAR(64)`  | not null, unique                     |
 | `name`            | `VARCHAR(200)` | not null                             |
 | `description`     | `VARCHAR(1000)`|                                      |
 | `price`           | `DECIMAL(12,2)`| not null                             |
@@ -149,9 +152,62 @@ re-verified by dumping Hibernate's DDL script after the refactor.
 | `created_at`      | `TIMESTAMP`    | not null, set on insert              |
 | `updated_at`      | `TIMESTAMP`    | not null, set on insert and update   |
 
-The relationship is mapped on the owning side only (`Product.category`, `@ManyToOne`, `LAZY`).
-`Category` deliberately holds no collection of products, which keeps the `category` and `product`
-packages free of a dependency cycle.
+**`product_skus`** — a product carries one or more SKUs
+
+| Column        | Type          | Constraints                      |
+| ------------- | ------------- | -------------------------------- |
+| `id`          | `BIGINT`      | PK, identity                     |
+| `code`        | `VARCHAR(64)` | not null, **unique**             |
+| `product_id`  | `BIGINT`      | not null, FK → `products(id)`    |
+
+`Product.category` is mapped on the owning side only, and `Category` deliberately holds no
+collection of products, which keeps the `category` and `product` packages free of a dependency
+cycle. `Product` ↔ `ProductSku` **is** mapped on both sides: they share a package, so there is no
+cycle to create, and the parent needs the collection to cascade while the child needs the
+back-reference for `mappedBy` to resolve. The uniqueness guarantee the old `products.sku` column
+gave moved to `product_skus.code` rather than being relaxed — it is still global, not per-product.
+
+### Order tables
+
+**`customers`**
+
+| Column             | Type           | Constraints                    |
+| ------------------ | -------------- | ------------------------------ |
+| `id`               | `BIGINT`       | PK, identity                   |
+| `name`             | `VARCHAR(200)` | not null                       |
+| `email`            | `VARCHAR(255)` | not null, **unique**           |
+| `shipping_address` | `VARCHAR(500)` |                                |
+
+`Customer` is separate from `User` on purpose. A user is an authentication principal carrying
+roles, permissions and a BCrypt hash; a customer is domain data with a delivery address. Merging
+them would put customer records behind `user:read` and hand every customer a login.
+
+**`orders`**
+
+| Column        | Type          | Constraints                          |
+| ------------- | ------------- | ------------------------------------ |
+| `id`          | `BIGINT`      | PK, identity                         |
+| `customer_id` | `BIGINT`      | not null, FK → `customers(id)`       |
+| `status`      | `VARCHAR(20)` | not null — `PENDING`/`PAID`/`SHIPPED`/`CANCELLED` |
+| `created_at`  | `TIMESTAMP`   | not null, set on insert — the placement time |
+| `updated_at`  | `TIMESTAMP`   | not null, set on insert and update   |
+
+The table is `orders` because `order` is reserved in SQL. The entity name `Order` itself parses fine
+in HQL, which was checked rather than assumed.
+
+**`order_items`**
+
+| Column       | Type            | Constraints                      |
+| ------------ | --------------- | -------------------------------- |
+| `id`         | `BIGINT`        | PK, identity                     |
+| `order_id`   | `BIGINT`        | not null, FK → `orders(id)`      |
+| `product_id` | `BIGINT`        | not null, FK → `products(id)`    |
+| `quantity`   | `INT`           | not null                         |
+| `unit_price` | `DECIMAL(12,2)` | not null — snapshot at placement |
+
+`unit_price` is copied from the product when the order is placed, not read live. Without that,
+repricing a product would silently rewrite the value of every historical order containing it. There
+is no `total` column: the order total is derived from its lines, so it cannot disagree with them.
 
 ### Access-control tables
 
@@ -225,6 +281,10 @@ Duplicate permissions collapse. `SecurityConfig` then requires a specific permis
 | any other `/api/categories/**` | `category:write` |
 | `GET /api/products`, `GET /api/products/{id}` | `product:read` |
 | any other `/api/products/**` | `product:write` |
+| `GET /api/customers`, `GET /api/customers/{id}` | `customer:read` |
+| any other `/api/customers/**` | `customer:write` |
+| `GET /api/orders`, `GET /api/orders/{id}` | `order:read` |
+| any other `/api/orders/**` — including `PUT /api/orders/{id}/status` | `order:write` |
 | `GET /api/permissions`, `GET /api/permissions/{id}` | `permission:read` |
 | any other `/api/permissions/**` | `permission:write` |
 | `GET /api/roles`, `GET /api/roles/{id}` | `role:read` |
@@ -260,9 +320,43 @@ chain with an empty body, not from `ApiExceptionHandler` — see [Notes](#notes)
 | ------ | ------------------- | ------- | ----- |
 | GET    | `/api/products`     | 200     | paged; optional `?categoryId=` filter |
 | GET    | `/api/products/{id}`| 200     | |
-| POST   | `/api/products`     | 201     | `Location` header points at the new resource |
-| PUT    | `/api/products/{id}`| 200     | can move the product to another category |
-| DELETE | `/api/products/{id}`| 204     | |
+| POST   | `/api/products`     | 201     | `Location` header points at the new resource; `skus` must be a non-empty list |
+| PUT    | `/api/products/{id}`| 200     | can move the product to another category; **replaces the whole SKU set** |
+| DELETE | `/api/products/{id}`| 204     | cascades to the product's SKUs |
+
+A product carries one or more SKUs, and each code is globally unique — a 409 names the offending
+code. Sending the same code twice in one request is also a 409 rather than being left to the
+database constraint, so the message is readable.
+
+### Customers
+
+| Method | Path                 | Success | Notes |
+| ------ | -------------------- | ------- | ----- |
+| GET    | `/api/customers`     | 200     | paged, sorted by `name`; optional `?search=` matches name **or** email |
+| GET    | `/api/customers/{id}`| 200     | |
+| POST   | `/api/customers`     | 201     | `Location` header points at the new resource; 409 if the email is taken |
+| PUT    | `/api/customers/{id}`| 200     | full replacement |
+| DELETE | `/api/customers/{id}`| 204     | 409 if orders still reference it |
+
+### Orders
+
+| Method | Path                        | Success | Notes |
+| ------ | --------------------------- | ------- | ----- |
+| GET    | `/api/orders`               | 200     | paged, **newest first**; optional `?customerId=` filter |
+| GET    | `/api/orders/{id}`          | 200     | includes every line with its snapshot price and subtotal |
+| POST   | `/api/orders`               | 201     | places the order: validates stock, decrements it, snapshots prices |
+| PUT    | `/api/orders/{id}/status`   | 200     | moves the order between states; 409 on an illegal move |
+| DELETE | `/api/orders/{id}`          | 204     | **only** a `CANCELLED` order; 409 otherwise |
+
+There is no general `PUT /api/orders/{id}`: an order's lines and prices are fixed at placement, so
+status is the only thing that legitimately changes. A client cannot supply a price either —
+`OrderItemRequest` has no `unitPrice` field, and a smuggled one is ignored.
+
+Legal moves are `PENDING → PAID`, `PENDING → CANCELLED`, `PAID → SHIPPED`, `PAID → CANCELLED`.
+`SHIPPED` and `CANCELLED` are terminal. Cancelling is the only move that touches inventory: it gives
+the reserved stock back, once. Placing an order that cannot be fulfilled returns 409 naming the
+product, the quantity requested and the quantity available, and rolls back every decrement already
+applied to earlier lines of the same request.
 
 ### Users
 
@@ -319,9 +413,19 @@ Request bodies:
 // POST/PUT /api/categories
 { "name": "Hardware", "description": "Physical devices" }
 
-// POST/PUT /api/products
-{ "sku": "HW-0001", "name": "Mechanical Keyboard", "description": "Tenkeyless",
+// POST/PUT /api/products  (on PUT, `skus` replaces the whole set)
+{ "skus": ["HW-0001", "HW-0001-B"], "name": "Mechanical Keyboard", "description": "Tenkeyless",
   "price": 89.99, "quantityInStock": 42, "categoryId": 1 }
+
+// POST/PUT /api/customers
+{ "name": "Ada Lovelace", "email": "ada@example.com",
+  "shippingAddress": "12 Analytical Way, London" }
+
+// POST /api/orders  (no prices here: they are snapshotted from the products server-side)
+{ "customerId": 1, "items": [ { "productId": 1, "quantity": 2 }, { "productId": 6, "quantity": 3 } ] }
+
+// PUT /api/orders/{id}/status
+{ "status": "PAID" }
 
 // POST /api/permissions
 { "name": "product:read", "description": "Read products" }
@@ -341,13 +445,27 @@ Passwords must be 8–72 characters. The upper bound is BCrypt's own: it silentl
 past the first 72 bytes, so the limit is enforced at the boundary rather than quietly truncating.
 The plaintext is hashed in `UserService` and never stored, logged or returned.
 
-Product responses flatten the category to `categoryId` and `categoryName` so clients need no second
-round trip:
+Product responses flatten the category to `categoryId` and `categoryName`, and carry their SKUs as a
+sorted array, so clients need no second round trip:
 
 ```json
-{ "id": 1, "sku": "HW-0001", "name": "Mechanical Keyboard", "description": "Tenkeyless layout",
-  "price": 89.99, "quantityInStock": 42, "categoryId": 1, "categoryName": "Hardware",
+{ "id": 1, "skus": ["HW-0001", "HW-0001-B"], "name": "Mechanical Keyboard",
+  "description": "Tenkeyless layout", "price": 89.99, "quantityInStock": 42,
+  "categoryId": 1, "categoryName": "Hardware",
   "createdAt": "2026-11-14T15:15:11.127829Z", "updatedAt": "2026-11-14T15:15:11.127829Z" }
+```
+
+An order response carries its lines with the price each was placed at, plus a derived total:
+
+```json
+{ "id": 1, "customerId": 1, "customerName": "Ada Lovelace", "status": "PAID",
+  "items": [
+    { "productId": 1, "productName": "Mechanical Keyboard", "quantity": 2,
+      "unitPrice": 89.99, "lineTotal": 179.98 },
+    { "productId": 6, "productName": "USB-C Cable 2m", "quantity": 3,
+      "unitPrice": 19.99, "lineTotal": 59.97 } ],
+  "total": 239.95,
+  "createdAt": "2026-12-03T14:50:11.462178Z", "updatedAt": "2026-12-03T14:50:11.462178Z" }
 ```
 
 User and role responses flatten their associations to names, and a user response has no password
@@ -388,7 +506,7 @@ Every error the application raises is an RFC 9457 problem document, produced by 
 | ------ | ----- |
 | 400 | Bean Validation failure — the body adds an `errors` object keyed by field |
 | 404 | No row matches the id, or a referenced category, permission or role does not exist |
-| 409 | Duplicate `Category.name`, `Product.sku`, `Permission.name`, `Role.name`, `Group.name` or `User.username`, or a delete that violates a foreign key |
+| 409 | Duplicate `Category.name`, `ProductSku.code`, `Customer.email`, `Permission.name`, `Role.name`, `Group.name` or `User.username`; a delete that violates a foreign key; insufficient stock when placing an order; an illegal order status transition; or deleting an order that is not `CANCELLED` |
 
 ```json
 { "title": "Bad Request", "status": 400, "detail": "One or more request fields are invalid.",
@@ -425,7 +543,9 @@ pom.xml                   # parent: packaging=pom, modules api + ui, shared plug
 │       │   ├── CategoryController.java
 │       │   ├── CategoryRequest.java   validated request record
 │       │   └── CategoryResponse.java  response record
-│       ├── product/          # same six-part shape
+│       ├── product/          # same shape, plus ProductSku + ProductSkuRepository (8 files)
+│       ├── customer/         # same six-part shape
+│       ├── order/            # Order + OrderItem entities and a second request record (9 files)
 │       ├── permission/       # same six-part shape
 │       ├── role/             # same shape; owns role_permissions, plus RoleResolver
 │       ├── group/            # same shape; owns group_roles
@@ -485,36 +605,46 @@ service layer — they are mapped to response records inside the transaction, wh
 
 ## Tests
 
-223 tests across the two modules — **195 in `api`, 28 in `ui`** — in six tiers:
+296 tests across the two modules — **268 in `api`, 28 in `ui`** — in six tiers:
 
-- **Service unit tests** (`CategoryServiceTest`, `ProductServiceTest`, `PermissionServiceTest`,
-  `RoleServiceTest`, `RoleResolverTest`, `GroupServiceTest`, `UserServiceTest`) — plain Mockito, no
-  Spring context, so they run in well under a second and pin down business rules: not-found and
-  conflict paths, the category lookup being skipped when `categoryId` is unchanged, the flush that
-  makes a foreign-key violation surface as a 409, that an unknown role or permission id leaves the
-  entity untouched, that `UserService` delegates hashing to `PasswordEncoder` rather than doing it
-  itself, and that omitting a password on update preserves the stored hash. Named
-  `shouldExpectedBehavior_whenCondition`.
-- **API tests** (`CategoryApiTest`, `ProductApiTest`, `PermissionApiTest`, `RoleApiTest`,
-  `GroupApiTest`, `UserApiTest`) — `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`,
-  asserting real HTTP status codes, `Location` headers, `PagedModel` JSON shape, the `?search=`
-  filter and RFC 9457 error bodies. Each carries a class-level `@WithMockUser` granting only the
-  authorities it needs, so the security filter chain stays **active** rather than being switched off.
-  `UserApiTest` also asserts the response contains no password field and no BCrypt hash.
-- **Repository slice tests** (`ProductRepositoryTest`, `UserRepositoryTest`) — `@DataJpaTest` against
-  an embedded database, covering the derived queries, paging, the `@PrePersist`/`@PreUpdate`
-  timestamp callbacks, and — via `Hibernate.isInitialized` — that the `@EntityGraph` declarations
-  really do load roles and permissions eagerly instead of fanning out into N+1.
-- **Security test** (`SecurityApiTest`) — the authentication and authorization matrix end to end
+- **Service unit tests (111)** (`CategoryServiceTest`, `ProductServiceTest`, `CustomerServiceTest`,
+  `OrderServiceTest`, `PermissionServiceTest`, `RoleServiceTest`, `RoleResolverTest`,
+  `GroupServiceTest`, `UserServiceTest`) — plain Mockito, no Spring context, so they run in well
+  under a second and pin down business rules: not-found and conflict paths, the category lookup being
+  skipped when `categoryId` is unchanged, the flush that makes a foreign-key violation surface as a
+  409, that an unknown role or permission id leaves the entity untouched, that `UserService` delegates
+  hashing to `PasswordEncoder` rather than doing it itself, that omitting a password on update
+  preserves the stored hash, that the same SKU sent twice in one request is rejected, and the whole
+  order lifecycle — stock decrement, price snapshot, the transition table, and that two lines asking
+  for the same product cannot between them oversell it. Named `shouldExpectedBehavior_whenCondition`.
+- **API tests (117)** (`CategoryApiTest`, `ProductApiTest`, `CustomerApiTest`, `OrderApiTest`,
+  `PermissionApiTest`, `RoleApiTest`, `GroupApiTest`, `UserApiTest`) — `@SpringBootTest` +
+  `@AutoConfigureMockMvc` + `@Transactional`, asserting real HTTP status codes, `Location` headers,
+  `PagedModel` JSON shape, the `?search=` filter and RFC 9457 error bodies. Each carries a
+  class-level `@WithMockUser` granting only the authorities it needs, so the security filter chain
+  stays **active** rather than being switched off. `UserApiTest` also asserts the response contains no
+  password field and no BCrypt hash; `OrderApiTest` asserts that a `unitPrice` smuggled into the
+  request body is ignored in favour of the product's own.
+- **Repository slice tests (15)** (`ProductRepositoryTest`, `ProductSkuRepositoryTest`,
+  `UserRepositoryTest`) — `@DataJpaTest` against an embedded database, covering the derived queries,
+  paging, the `@PrePersist`/`@PreUpdate` timestamp callbacks, the database unique constraint behind
+  the SKU pre-check, and — via `Hibernate.isInitialized` — that the `@EntityGraph` declarations really
+  do load eagerly instead of fanning out into N+1. `ProductRepositoryTest` additionally asserts that a
+  paged find still returns a full page when every row carries several SKUs, which is the regression
+  guard for keeping the to-many out of the paged entity graphs.
+- **Security test (16)** (`SecurityApiTest`) — the authentication and authorization matrix end to end
   through the real filter chain: 401 for missing, unknown, wrong-password and disabled credentials;
   403 for an authenticated caller without the permission; 200 with it; authority derivation and
-  de-duplication across two roles sharing a permission.
-- **Containerized integration test** (`PostgresApiIntegrationTest`) — runs the whole API against a
+  de-duplication across two roles sharing a permission; and the read/write split on the newer
+  resources, where a `READER` may `GET /api/customers` but not `POST` to it.
+- **Containerized integration test (7)** (`PostgresApiIntegrationTest`) — runs the whole API against a
   real PostgreSQL started by Testcontainers (`@ServiceConnection`), proving the JPA mapping,
   identity generation and foreign-key behaviour hold on a production-class database rather than only
   on H2. That includes the generated DDL for all three many-to-many join tables: one test round-trips
   `user → user_roles → role → role_permissions → permission` and `group → group_roles → role`, then
-  authenticates through it.
+  authenticates through it. Another round-trips the whole order graph
+  (`orders → order_items → products → categories`) including the `@Enumerated(STRING)` status column
+  and the persisted stock decrement, which is the mapping most likely to be dialect-sensitive.
   Guarded by `@EnabledIf`, so it is **skipped, not failed**, when no container runtime is
   reachable — the build stays green either way.
 - **UI client tests** (`ApiClientTest`, `ApiAuthenticationProviderTest`) — `MockRestServiceServer`
@@ -548,7 +678,7 @@ method and class counters:
 
 Each module reports to `<module>/target/site/jacoco/index.html` and the gate is applied **per
 module**, so neither application can hide behind the other's coverage. Current status: **100% on
-every counter, zero missed, in both** — `api` 2337 instructions / 60 branches / 44 classes, `ui` 884
+every counter, zero missed, in both** — `api` 3329 instructions / 86 branches / 60 classes, `ui` 884
 instructions / 12 branches / 18 classes. Nothing is excluded — including `DataModelApiApplication.main`
 and `UiApplication.main`, which each module's `shouldBootstrapApplication_whenMainIsInvoked`
 exercises on a non-web context so it cannot disturb the other test contexts.
@@ -566,9 +696,9 @@ Two JaCoCo behaviours make this gate easier to hold than it looks:
   testable without conjuring a non-empty stream.
 
 The gate does **not** depend on the container tier: the H2-backed tiers reach 100% on their own, so
-`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (195 run,
-0 skipped) and with them skipped for want of a runtime (195 run, 6 skipped) — same counters either
-way, 2337/2337 instructions. Verified both ways.
+`./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (268 run,
+0 skipped) and with them skipped for want of a runtime (268 run, 7 skipped) — same counters either
+way: 3329/3329 instructions, 86/86 branches, 60/60 classes. Re-verified both ways on 2026-12-03.
 
 ### Static analysis (SonarQube)
 
@@ -678,8 +808,8 @@ logged-in user from another. Vaadin 25 uses the `jakarta.annotation.security` an
   (and `groupId`/`artifactId` in `pom.xml`) before this becomes anything real.
 - The schema is generated from annotations, which is fine for development but not for production
   migrations. Add Flyway or Liquibase before deploying anywhere with data you care about.
-- Uniqueness of `Category.name`, `Product.sku`, `Permission.name`, `Role.name`, `Group.name` and
-  `User.username`
+- Uniqueness of `Category.name`, `ProductSku.code`, `Customer.email`, `Permission.name`, `Role.name`,
+  `Group.name` and `User.username`
   is enforced twice: checked in the service to return a readable 409, and backed by a database
   unique constraint.
 - **The permission names are written twice** — as string literals in `SecurityConfig` and as rows in

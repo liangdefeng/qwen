@@ -454,6 +454,56 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+  /api/orders/{id}/status:
+    put:
+      tags:
+      - orders
+      operationId: changeOrderStatus
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrderStatusRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "400":
+          description: Bean Validation failure. The body adds an `errors` object keyed
+            by field name.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "404":
+          description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: The unique field is already taken by another row.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
   /api/groups/{id}:
     get:
       tags:
@@ -538,6 +588,112 @@ paths:
       tags:
       - groups
       operationId: deleteGroup
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "404":
+          description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+  /api/customers/{id}:
+    get:
+      tags:
+      - customers
+      operationId: getCustomer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CustomerResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "404":
+          description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+    put:
+      tags:
+      - customers
+      operationId: updateCustomer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomerRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CustomerResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "400":
+          description: Bean Validation failure. The body adds an `errors` object keyed
+            by field name.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "404":
+          description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: The unique field is already taken by another row.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+    delete:
+      tags:
+      - customers
+      operationId: deleteCustomer
       parameters:
       - name: id
         in: path
@@ -939,6 +1095,79 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+  /api/orders:
+    get:
+      tags:
+      - orders
+      operationId: listOrders
+      parameters:
+      - name: customerId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      - name: pageable
+        in: query
+        required: true
+        schema:
+          $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/PagedModelOrderResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+    post:
+      tags:
+      - orders
+      operationId: createOrder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrderRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "400":
+          description: Bean Validation failure. The body adds an `errors` object keyed
+            by field name.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "404":
+          description: "A referenced entity does not exist, and the response names\
+            \ the missing id."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: The unique field is already taken by another row.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
   /api/groups:
     get:
       tags:
@@ -1006,6 +1235,71 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+  /api/customers:
+    get:
+      tags:
+      - customers
+      operationId: listCustomers
+      parameters:
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: pageable
+        in: query
+        required: true
+        schema:
+          $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/PagedModelCustomerResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+    post:
+      tags:
+      - customers
+      operationId: createCustomer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomerRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CustomerResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "400":
+          description: Bean Validation failure. The body adds an `errors` object keyed
+            by field name.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "409":
+          description: The unique field is already taken by another row.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
   /api/categories:
     get:
       tags:
@@ -1067,6 +1361,69 @@ paths:
                 $ref: "#/components/schemas/ValidationProblem"
         "409":
           description: The unique field is already taken by another row.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+  /api/orders/{id}:
+    get:
+      tags:
+      - orders
+      operationId: getOrder
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "404":
+          description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+    delete:
+      tags:
+      - orders
+      operationId: deleteOrder
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: "Missing or invalid credentials. Carries a `WWW-Authenticate:\
+            \ Basic` challenge and an empty body."
+        "403":
+          description: "Authenticated, but the caller's roles do not grant the required\
+            \ permission. Empty body."
+        "404":
+          description: No row matches the id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: "A foreign key is still held: something references this row."
           content:
             application/problem+json:
               schema:
@@ -1165,10 +1522,13 @@ components:
     ProductRequest:
       type: object
       properties:
-        sku:
-          type: string
-          maxLength: 64
-          minLength: 0
+        skus:
+          type: array
+          items:
+            type: string
+            maxLength: 64
+            minLength: 0
+          minItems: 1
         name:
           type: string
           maxLength: 200
@@ -1192,15 +1552,17 @@ components:
       - name
       - price
       - quantityInStock
-      - sku
+      - skus
     ProductResponse:
       type: object
       properties:
         id:
           type: integer
           format: int64
-        sku:
-          type: string
+        skus:
+          type: array
+          items:
+            type: string
         name:
           type: string
         description:
@@ -1244,6 +1606,63 @@ components:
           type: string
         description:
           type: string
+    OrderStatusRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - PENDING
+          - PAID
+          - SHIPPED
+          - CANCELLED
+      required:
+      - status
+    OrderItemResponse:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int64
+        productName:
+          type: string
+        quantity:
+          type: integer
+          format: int32
+        unitPrice:
+          type: number
+        lineTotal:
+          type: number
+    OrderResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        customerId:
+          type: integer
+          format: int64
+        customerName:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+          - PAID
+          - SHIPPED
+          - CANCELLED
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderItemResponse"
+        total:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
     GroupRequest:
       type: object
       properties:
@@ -1277,6 +1696,37 @@ components:
           type: array
           items:
             type: string
+    CustomerRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 0
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          minLength: 0
+        shippingAddress:
+          type: string
+          maxLength: 500
+          minLength: 0
+      required:
+      - email
+      - name
+    CustomerResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+        shippingAddress:
+          type: string
     CategoryRequest:
       type: object
       properties:
@@ -1322,6 +1772,33 @@ components:
       - password
       - roleIds
       - username
+    OrderItemRequest:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int64
+        quantity:
+          type: integer
+          format: int32
+          exclusiveMinimum: 0
+      required:
+      - productId
+      - quantity
+    OrderRequest:
+      type: object
+      properties:
+        customerId:
+          type: integer
+          format: int64
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderItemRequest"
+          minItems: 1
+      required:
+      - customerId
+      - items
     Pageable:
       type: object
       properties:
@@ -1405,6 +1882,18 @@ components:
       required:
       - content
       - page
+    PagedModelOrderResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderResponse"
+        page:
+          $ref: "#/components/schemas/PageMetadata"
+      required:
+      - content
+      - page
     MeResponse:
       type: object
       properties:
@@ -1421,6 +1910,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GroupResponse"
+        page:
+          $ref: "#/components/schemas/PageMetadata"
+      required:
+      - content
+      - page
+    PagedModelCustomerResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomerResponse"
         page:
           $ref: "#/components/schemas/PageMetadata"
       required:

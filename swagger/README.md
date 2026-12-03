@@ -1,7 +1,7 @@
 # `swagger/` — the generated OpenAPI document
 
-`openapi.yaml` is an **OpenAPI 3.1.0** description of the `api` module's REST surface: **13 paths,
-31 operations, 24 component schemas**, with every operationId unique. It is a generated artifact,
+`openapi.yaml` is an **OpenAPI 3.1.0** description of the `api` module's REST surface: **18 paths,
+41 operations, 33 component schemas**, with every operationId unique. It is a generated artifact,
 checked in so clients and reviewers can read the contract without running anything.
 
 > **The `api` build carries no OpenAPI dependency.** This document was produced by adding
@@ -13,7 +13,7 @@ checked in so clients and reviewers can read the contract without running anythi
 
 | Part | Source |
 | --- | --- |
-| Paths, methods, parameters, request and response schemas | **springdoc**, read off the controllers and records. This is the part genuinely worth generating — 31 operations transcribed by hand would drift. |
+| Paths, methods, parameters, request and response schemas | **springdoc**, read off the controllers and records. This is the part genuinely worth generating — 41 operations transcribed by hand would drift. |
 | `info`, `servers`, tags, operationIds | Enrichment. Unenriched, springdoc emits `title: OpenAPI definition`, `version: v0`, `servers: http://localhost:8081`, tags like `user-controller`, and operationIds like `findById_3` whose numbering depends on scan order. |
 | `securitySchemes.basicAuth` and the global `security` requirement | Enrichment, and the most important correction: springdoc does not read `SecurityConfig`, so the raw spec described an **open** API. Every `/api/**` call in fact requires HTTP Basic — verified while generating, `/v3/api-docs.yaml` itself returns 401 without credentials. |
 | 400 / 401 / 403 / 404 / 409 responses | Enrichment, from the matrix below. |
@@ -24,18 +24,29 @@ generated on.
 ## The error matrix
 
 Every rule below was read off the code rather than off prose documentation, then asserted
-programmatically against the finished document (31 operations, 0 deviations).
+programmatically against the finished document (41 operations, 0 deviations).
 
 | Status | Applied to | Source of truth |
 | --- | --- | --- |
 | 401 | every operation | `SecurityConfig`: `anyRequest().authenticated()` |
 | 403 | every operation **except** `GET /api/me` | the per-resource permission rules; `/api/me` requires authentication only, so no permission can be lacking |
 | 400 | every POST and PUT | `@Valid` on the request record at the controller boundary |
-| 404 | every operation on a `/{id}` path; plus POST/PUT for `products`, `roles`, `users`, `groups` | `findById(...).orElseThrow(notFound)`, and the referenced-entity lookups — `categoryId`, `permissionIds`, `roleIds` |
-| 409 | every POST and PUT; plus DELETE for `categories`, `roles`, `permissions` | each service pre-checks `existsBy…` / `existsBy…AndIdNot`; only those three tables have anything foreign-keying onto them, so only their deletes can conflict |
+| 404 | every operation addressing a `/{id}`; plus POST/PUT for `products`, `roles`, `users`, `groups`, `orders` | `findById(...).orElseThrow(notFound)`, and the referenced-entity lookups — `categoryId`, `permissionIds`, `roleIds`, and an order's `customerId` / `productId` |
+| 409 | every POST and PUT; plus DELETE for `categories`, `roles`, `permissions`, `orders` | uniqueness pre-checks (`existsBy…` / `existsBy…AndIdNot`) for the catalogue aggregates; insufficient stock when placing an order; an illegal status transition; and `OrderService.delete` refusing anything not `CANCELLED` |
+
+Three cases need spelling out because they do not follow the shape of the others:
+
+- `PUT /api/orders/{id}/status` is a sub-resource rather than an item path, so the generator matches
+  `contains("/{id}")` instead of `endsWith`. With `endsWith` it would silently lose its 404. Its 409
+  is the illegal-transition rejection, not a uniqueness clash, and it is the only operation whose
+  `operationId` is not a plain CRUD verb (`changeOrderStatus`).
+- An order's 409-on-delete is a **state** rule, not a foreign-key one: deleting a `CANCELLED` order
+  returns 204 and anything else is 409, because a paid or shipped order is a financial record.
+- `POST /api/orders` can 409 for insufficient stock, which no other POST can.
 
 `categories` and `permissions` POST/PUT have no referenced-entity lookup, so they get no 404.
-`products`, `users` and `groups` deletes get no 409, because nothing references those rows.
+`products`, `users` and `groups` deletes get no 409, because nothing references those rows and no
+state rule applies to them.
 
 **401 and 403 carry no body.** The security filter chain produces them before the DispatcherServlet,
 so `ApiExceptionHandler` never sees them; 401 adds a `WWW-Authenticate: Basic` challenge. The
@@ -115,21 +126,26 @@ import io.swagger.v3.oas.models.servers.Server;
  * by ApiExceptionHandler and the security filter chain.
  *
  * <p>The error matrix below is read off the code, not off the prose documentation: 409-on-write for
- * all six aggregates because each service pre-checks existsBy...(AndIdNot); 409-on-delete only for
- * categories, roles and permissions, because those are the only three tables anything foreign-keys
- * onto; 404 on writes for the four aggregates whose request carries another entity's id.
+ * the catalogue aggregates because each service pre-checks existsBy...(AndIdNot), and for POST
+ * /api/orders because of the stock check; 409-on-delete for categories, roles and permissions
+ * because something foreign-keys onto them, and for orders because OrderService.delete refuses
+ * anything not CANCELLED; 404 on writes for the five aggregates whose request carries another
+ * entity's id.
  */
 @Configuration
 public class OpenApiSpecConfig {
 
 	private static final Map<String, String> SINGULAR = Map.of("categories", "Category", "products", "Product",
-			"permissions", "Permission", "roles", "Role", "groups", "Group", "users", "User");
+			"customers", "Customer", "orders", "Order", "permissions", "Permission", "roles", "Role", "groups",
+			"Group", "users", "User");
 
 	// Nothing foreign-keys onto products, users or groups, so deleting those cannot conflict.
-	private static final Set<String> DELETE_CAN_CONFLICT = Set.of("categories", "roles", "permissions");
+	// Orders are in here for a different reason: OrderService refuses to delete any order that is
+	// not CANCELLED, because a paid or shipped order is a financial record.
+	private static final Set<String> DELETE_CAN_CONFLICT = Set.of("categories", "roles", "permissions", "orders");
 
 	// Their create/update request carries another entity's id, which 404s when unknown.
-	private static final Set<String> WRITE_CAN_404 = Set.of("products", "roles", "users", "groups");
+	private static final Set<String> WRITE_CAN_404 = Set.of("products", "roles", "users", "groups", "orders");
 
 	private static final String PROBLEM = "application/problem+json";
 
@@ -179,7 +195,9 @@ public class OpenApiSpecConfig {
 	}
 
 	private static boolean isItemPath(String path) {
-		return path.endsWith("/{id}");
+		// contains, not endsWith: /api/orders/{id}/status is still addressed by id, so it can 404
+		// on an unknown order exactly as the plain item paths do.
+		return path.contains("/{id}");
 	}
 
 	private static String operationId(PathItem.HttpMethod method, String path, String resource) {
@@ -187,6 +205,11 @@ public class OpenApiSpecConfig {
 			return "getCurrentUser";
 		}
 		String singular = SINGULAR.get(resource);
+		// PUT /api/orders/{id}/status moves one field rather than replacing the resource, so it
+		// gets its own verb instead of being called updateOrder.
+		if (path.endsWith("/status")) {
+			return "change" + singular + "Status";
+		}
 		boolean item = isItemPath(path);
 		return switch (method) {
 			case GET -> item ? "get" + singular : "list" + capitalize(resource);

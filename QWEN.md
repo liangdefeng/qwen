@@ -23,7 +23,7 @@ Context file for Qwen Code sessions working in `/home/liangdf/qwen`.
 ## Build & Test Commands
 
 - **Compile & Package:** `./mvnw clean package -DskipTests` — produces `api/target/api-*.jar` and `ui/target/ui-*.jar`
-- **Run All Tests:** `./mvnw test` — **223 tests, all passing** (195 in `api`, 28 in `ui`)
+- **Run All Tests:** `./mvnw test` — **296 tests, all passing** (268 in `api`, 28 in `ui`)
 - **Run One Module:** `./mvnw -pl api test` or `./mvnw -pl ui test`
 - **Run Single Test Class:** `./mvnw -pl api test -Dtest=ProductApiTest`
 - **Tests + coverage gate:** `./mvnw verify` — runs both modules and **fails unless every counter is at 100% in each module separately**. This is the command to trust.
@@ -60,9 +60,13 @@ com.example.datamodel.<thing>/
 Hibernate's DDL script. The timestamp pair was worth extracting on merit: both columns are `not null`,
 so an entity that half-copied the callback would fail on insert instead of degrading quietly.
 
-Six aggregates exist today in `api` — `category/` and `product/` (`Category` one → `Product` many),
-plus the access-control set `user/`, `role/`, `permission/`, `group/`
-(`User` N ↔ N `Role` N ↔ N `Permission`, and `Group` N ↔ N `Role`).
+Eight aggregates exist today in `api` — `category/` and `product/` (`Category` one → `Product` many,
+and `Product` one → `ProductSku` many), `customer/` and `order/` (`Order` many → one `Customer`, and
+`Order` one → `OrderItem` many, each line pointing at a `Product`), plus the access-control set
+`user/`, `role/`, `permission/`, `group/`
+(`User` N ↔ N `Role` N ↔ N `Permission`, and `Group` N ↔ N `Role`). `ProductSku` and `OrderItem` are
+not aggregates in their own right: they are children with no meaning outside their parent, and they
+live in the parent's package rather than getting one of their own.
 `com.example.datamodel.security/` is **not** an aggregate: it holds `SecurityConfig`,
 `DatabaseUserDetailsService` and `SecurityUser`, and depends on `user`. Nor is
 `com.example.datamodel.me/` — it is the `GET /api/me` endpoint the console logs in against.
@@ -77,16 +81,26 @@ obvious next step if groups are meant to grant access.
 a 404 naming the missing id. It exists because two byte-identical copies of that loop pushed the
 project over SonarQube's duplication threshold.
 
-**Dependency rule:** dependencies point one way only — `product` → `category`, `user` → `role` →
-`permission`, `security` → `user`. Never the reverse. Only the owning side of each association is
-mapped (`Product.category`, `User.roles`, `Role.permissions`); `Category` has no `products`, `Role`
-no `users`, `Permission` no `roles`. Adding an inverse collection creates a package cycle.
+**Dependency rule:** dependencies point one way only — `product` → `category`, `order` → `customer`,
+`order` → `product`, `user` → `role` → `permission`, `security` → `user`. Never the reverse.
+**Across** packages, only the owning side of each association is mapped (`Product.category`,
+`User.roles`, `Role.permissions`); `Category` has no `products`, `Role` no `users`, `Permission` no
+`roles`, `Customer` no `orders`. Adding an inverse collection across a package boundary creates a
+cycle. **Within** a package the rule has nothing to bite on, so `Product` ↔ `ProductSku` and
+`Order` ↔ `OrderItem` are mapped on both sides: the parent needs the collection to cascade and to
+render, and the child needs the back-reference for the parent's `mappedBy` to resolve.
 
 **`user/` breaks the six-part shape in one deliberate place:** it has *two* request records —
 `UserCreateRequest` (password `@NotBlank`) and `UserUpdateRequest` (password optional; `null` means
 keep the stored hash, so an account can be disabled or re-roled without knowing its password). A
 single record with a conditionally-required field would push that rule into the service as an extra
 branch. `UserResponse` has no password field of any kind.
+
+**`order/` breaks it in two more:** it has a second request record, `OrderStatusRequest`, because
+`PUT /api/orders/{id}/status` moves one field rather than replacing the resource — an order's lines
+and snapshot prices are fixed at placement. And it has two entities, `Order` plus the child
+`OrderItem`, so eight files rather than six. `product/` likewise has eight: `ProductSku` and
+`ProductSkuRepository` are the child entity and its uniqueness queries.
 
 ## Access control
 
@@ -124,13 +138,13 @@ between requests.
 
 ## Testing Standards
 
-**223 tests across the two modules — 195 in `api`, 28 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
+**296 tests across the two modules — 268 in `api`, 28 in `ui` — with 100% coverage on every JaCoCo counter in each.** The `api` tiers:
 
-- **Unit Tests (62):** JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`) for service-layer logic **without loading the Spring context** — `CategoryServiceTest` (11), `ProductServiceTest` (14), `PermissionServiceTest` (11), `RoleServiceTest` (13), `UserServiceTest` (13). `PasswordEncoder` is a mock here, so these assert hashing is *delegated*, not re-implement BCrypt.
-- **API tests (65):** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional` with MockMvc — `CategoryApiTest` (11), `ProductApiTest` (10), `PermissionApiTest` (12), `RoleApiTest` (14), `UserApiTest` (18).
-- **Repository slice tests (11):** `@DataJpaTest` — `ProductRepositoryTest` (5), `UserRepositoryTest` (6), covering the derived queries, paging, the `@PrePersist`/`@PreUpdate` timestamp callbacks, and via `Hibernate.isInitialized` that the `@EntityGraph` declarations really do load eagerly instead of fanning out into N+1.
-- **Security test (12):** `SecurityApiTest` — the 401/403/200 matrix end to end through the real filter chain, plus authority derivation and de-duplication.
-- **Container tier (6):** `PostgresApiIntegrationTest` — see **Testcontainers** below.
+- **Unit Tests (111):** JUnit + Mockito (`@ExtendWith(MockitoExtension.class)`, BDDMockito `given/willReturn/then`) for service-layer logic **without loading the Spring context** — `CategoryServiceTest` (13), `ProductServiceTest` (17), `CustomerServiceTest` (11), `OrderServiceTest` (17), `PermissionServiceTest` (11), `RoleServiceTest` (13), `RoleResolverTest` (4), `GroupServiceTest` (12), `UserServiceTest` (13). `PasswordEncoder` is a mock here, so these assert hashing is *delegated*, not re-implement BCrypt.
+- **API tests (117):** `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional` with MockMvc — `CategoryApiTest` (13), `ProductApiTest` (14), `CustomerApiTest` (14), `OrderApiTest` (18), `PermissionApiTest` (12), `RoleApiTest` (14), `GroupApiTest` (14), `UserApiTest` (18).
+- **Repository slice tests (15):** `@DataJpaTest` — `ProductRepositoryTest` (6), `ProductSkuRepositoryTest` (3), `UserRepositoryTest` (6), covering the derived queries, paging, the `@PrePersist`/`@PreUpdate` timestamp callbacks, the database unique constraints behind the service pre-checks, and via `Hibernate.isInitialized` that the `@EntityGraph` declarations really do load eagerly instead of fanning out into N+1.
+- **Security test (16):** `SecurityApiTest` — the 401/403/200 matrix end to end through the real filter chain, plus authority derivation and de-duplication.
+- **Container tier (7):** `PostgresApiIntegrationTest` — see **Testcontainers** below.
 - Plus `DataModelApiApplicationTests` (2): a context smoke test and `shouldBootstrapApplication_whenMainIsInvoked`.
 
 The `ui` tiers:
@@ -138,7 +152,7 @@ The `ui` tiers:
 - **Client tests:** `ApiClientTest` (7) uses `MockRestServiceServer` to assert what actually goes over the wire — the `Authorization` header, the `search` query parameter, request bodies, the paged envelope. `ApiAuthenticationProviderTest` (3) covers login success, rejection, and that the plaintext is not retained.
 - **View tests:** `CategoryViewTest` (13), `HomeViewTest`, `LoginViewTest`, `MainLayoutTest`, `UiApplicationTests` (2). Karibu Testing drives the views in a mocked Vaadin session, so grids, dialogs, search and both API-failure paths are covered **without a browser**. See **Vaadin console** below for the two constraints this imposes on how a view may be written.
 - **Security in tests:** the API test classes carry a class-level `@WithMockUser` granting only the authorities they need. **Do not "fix" a 401 by adding `@AutoConfigureMockMvc(addFilters = false)`** — that switches the filter chain off and silently stops testing authorization. `SecurityApiTest` deliberately has no class-level mock user, because its whole purpose is the rejections.
-- **Naming:** `shouldExpectedBehavior_whenCondition` — applied to the Mockito unit tests, the container tier and `shouldBootstrapApplication_whenMainIsInvoked` (69 methods). **The other 89 API/repository/security/context tests still use descriptive names** (e.g. `createsCategoryAndReturns201WithLocation`); rename them when touching those files, or on request.
+- **Naming:** `shouldExpectedBehavior_whenCondition` — applied to the Mockito unit tests, the container tier and `shouldBootstrapApplication_whenMainIsInvoked`. **The API, repository, security and context tests still use descriptive names** (e.g. `createsCategoryAndReturns201WithLocation`, `placesAnOrderSnapshottingThePriceAndTakingTheStock`); rename them when touching those files, or on request. The two styles are mixed and the exact split is deliberately not counted here — a previous precise count went stale within a week of being written.
 - Tests activate the `test` profile (`@ActiveProfiles("test")`) → `src/test/resources/application-test.yml`.
 
 ### Coverage is enforced at 100%
@@ -149,12 +163,12 @@ and CLASS at BUNDLE level. `./mvnw verify` prints `All coverage checks have been
 report lands in `target/site/jacoco/index.html`.
 
 - **There are no exclusions.** Instead of excluding the bootstrap class, `shouldBootstrapApplication_whenMainIsInvoked` calls `main` with `--spring.main.web-application-type=none` and its own `jdbc:h2:mem:bootstrap-probe` database. That isolation matters — a second context running `create-drop` against the shared `datamodel` database would wipe the schema other test contexts are using.
-- **Current status:** **100% in both modules, zero missed** — `api` 2337/2337 instructions, 60/60 branches, 44/44 classes; `ui` 884/884 instructions, 12/12 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
+- **Current status:** **100% in both modules, zero missed** — `api` 3329/3329 instructions, 86/86 branches, 60/60 classes; `ui` 884/884 instructions, 12/12 branches, 18/18 classes. The gate is applied **per module**, so neither application hides behind the other's coverage.
 - **Keep it at 100%:** new code ships with its test in the same change. `./mvnw verify` is the gate.
-- **JaCoCo filters record accessors and generated `equals`/`hashCode`/`toString`** — verified by reading `jacoco.xml`, where a DTO record shows only `<init>` and its `from(...)`. Adding a record is therefore cheap. **Entity accessors are *not* filtered:** every getter and setter on an `@Entity` counts and must be reached by a test, so do not add a setter nothing calls. Repository interfaces are not counted at all (no code, and Spring Data's implementation is a runtime proxy).
-- **Lambdas count as separate synthetic methods.** `() -> notFound(id)` is covered only if some test takes that branch; a `stream().filter(x -> …)` predicate is covered only if the stream is non-empty. This is exactly why `RoleService.resolvePermissions` and `UserService.resolveRoles` are plain `for` loops rather than streams — their branches are reachable without conjuring a non-empty stream.
-- Two gaps here were non-obvious and are worth remembering: `@PreUpdate` only fires if the test actually **flushes** the update (the `@Transactional` API tests roll back without flushing, so the callback never ran), and covering a controller's 404 path does **not** cover its happy path.
-- **The gate is independent of the container tier.** `./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (195 run, 0 skipped) and with them skipped (195 run, 6 skipped) — same counters, 2337/2337 instructions. Force the skip path with `-Dtestcontainers.dockerHost=unix:///tmp/not-a-socket` when you need to prove it.
+- **JaCoCo filters record accessors and generated `equals`/`hashCode`/`toString`** — verified by reading `jacoco.xml`, where a DTO record shows only `<init>` and its `from(...)`. Adding a record is therefore cheap. **Entity accessors are *not* filtered:** every getter and setter on an `@Entity` counts and must be reached by a test, so do not add a setter nothing calls. This is why `ProductSku` declares only `getCode()` and `setProduct(...)` — the two the service and the response mapping actually call. Repository interfaces are not counted at all (no code, and Spring Data's implementation is a runtime proxy).
+- **Lambdas count as separate synthetic methods.** `() -> notFound(id)` is covered only if some test takes that branch; a `stream().filter(x -> …)` predicate is covered only if the stream is non-empty. This is exactly why `RoleService.resolvePermissions`, `UserService.resolveRoles`, `OrderResponse.from` and `ProductService.assertSkusAvailable` are plain `for` loops rather than streams — their branches are reachable without conjuring a non-empty stream.
+- Three gaps here were non-obvious and are worth remembering: `@PreUpdate` only fires if the test actually **flushes** the update (the `@Transactional` API tests roll back without flushing, so the callback never ran); covering a controller's 404 path does **not** cover its happy path; and a `Hibernate.isInitialized` assertion is **worthless unless the test clears the persistence context first** — without `entityManager.clear()`, `findById` returns the very instance `save()` left behind, whose collection is already populated in memory, so the assertion passes whether or not the `@EntityGraph` exists. `ProductRepositoryTest` clears; the older `UserRepositoryTest` does not, so its graph assertions may be passing vacuously.
+- **The gate is independent of the container tier.** `./mvnw -pl api clean verify` passes identically with the PostgreSQL tests running (268 run, 0 skipped) and with them skipped (268 run, 7 skipped) — same counters, 3329/3329 instructions, 86/86 branches, 60/60 classes. Re-verified both ways on 2026-12-03. Force the skip path with `-Dtestcontainers.dockerHost=unix:///tmp/not-a-socket` when you need to prove it.
 
 ### Testcontainers
 
@@ -194,6 +208,9 @@ postgres 9.6.12.
 - `data.sql` bypasses `@PrePersist`, so it must set `created_at`/`updated_at` explicitly; both columns are `not null`.
 - **`data.sql` is not covered by any test** — the `test` profile sets `spring.sql.init.mode=never`. A broken seed script passes `./mvnw clean verify` green. Verify it by actually starting the app and driving it with `curl`; the access-control seed was checked that way (all four accounts, plus the 401/403/201 matrix).
 - **Jackson serializes nulls by default**, so `jsonPath("$.description").doesNotExist()` fails on a null field — it is present with value `null`. Use a null matcher, or assert against the entity instead.
+- **A container-element validation failure is reported under an indexed key.** For `List<@NotBlank String> skus`, a blank second element produces `errors["skus[1]"]`, not `errors.skus`. `jsonPath("$.errors.skus[1]")` does not resolve it either — read the raw body, or use bracket notation.
+- **Never put a to-many association in the `@EntityGraph` of a paged finder.** Hibernate applies `firstResult`/`maxResults` to the *joined* rows and then de-duplicates in memory (warning `HHH90003004`), so a page of two comes back holding one entity. `Product.skus` and `Order.items` are therefore `@BatchSize` and lazy on the paged finders, and only in the `findById` graph where nothing is paged. `ProductRepositoryTest.pagedFindReturnsFullPagesEvenThoughEachProductHasSeveralSkus` exists to catch a regression.
+- **Hibernate orders entity inserts *before* collection removes.** Replacing a child set by `clear()` + re-`add()` therefore violates a unique constraint on any code present in both the old and new set: the new row is inserted while the old one still exists. `ProductService.replaceSkus` calls `flush()` between the clear and the re-add for exactly this reason. Verified against the running app, not just under MockMvc — a PUT retaining `HW-0001` while swapping its siblings returns 200.
 
 ## Static analysis (SonarQube)
 
@@ -273,8 +290,9 @@ gitignored and excluded from the Sonar scan via `sonar.exclusions`.
   toolbar, never in a per-row `ComponentRenderer`, whose lambda only runs when a real browser renders
   the row. Dialog buttons belong in the dialog *body*, not its footer: the footer is not a
   `Component` parent and is invisible to a headless component-tree walk.
-- **Only `CategoryView` exists.** Product, User, Role, Permission and Group still need views, and
-  their list endpoints still need the `?search=` parameter that `CategoryRepository.search` has.
+- **Only `CategoryView` exists.** Product, Customer, Order, User, Role, Permission and Group still
+  need views. `CrudView` always sends a `?search=` parameter, and only `CategoryRepository.search`
+  and `CustomerRepository.search` accept one — the other list endpoints need it added first.
 - **Never yet run together.** Each module is green in isolation, but the two applications have not
   been started side by side, so the console logging in against a live API is untested. Do that before
   trusting the split.
@@ -296,7 +314,7 @@ gitignored and excluded from the Sonar scan via `sonar.exclusions`.
 - **H2 in-memory** is the dev database: rebuilt from annotations and re-seeded from `data.sql` on every start, so nothing survives a restart. For persistence across runs use `jdbc:h2:file:./data/datamodel`.
 - **SQLite was tried and rejected.** Hibernate's community `SQLiteDialect` emits a *table-level* `primary key (id)` instead of SQLite's inline `INTEGER PRIMARY KEY` rowid alias, so identity columns never auto-generate: inserts land with `NULL` ids and Hibernate reads those rows back as `null` entities. Symptoms were NPEs inside `Page.getContent()`, `404` instead of `204` on delete, and a missing `409`. Do not retry SQLite without addressing that.
 - **PostgreSQL is exercised in tests but is not a runtime target.** `PostgresApiIntegrationTest` runs the whole API against a containerized `postgres:18-alpine`, which is what proves the mapping and the generated join-table DDL are not H2-specific. There is still **no PostgreSQL server installed locally, no `postgres` profile and no Flyway/Liquibase** — H2 remains the dev default by explicit choice. Adopting PostgreSQL for real means the driver at `runtime` scope, a profile, and versioned migrations.
-- **Uniqueness** of `Category.name`, `Product.sku`, `Permission.name`, `Role.name`, `Group.name` and `User.username` is enforced twice: a service pre-check returning a readable 409, plus a database unique constraint as backstop.
+- **Uniqueness** of `Category.name`, `ProductSku.code`, `Customer.email`, `Permission.name`, `Role.name`, `Group.name` and `User.username` is enforced twice: a service pre-check returning a readable 409, plus a database unique constraint as backstop. `Product.sku` became `ProductSku.code` when a product grew a collection of SKUs; the guarantee is unchanged and is still **global**, not per-product.
 - `CategoryService.delete`, `PermissionService.delete` and `RoleService.delete` call `flush()` after `deleteById`. **This is load-bearing, not noise** — without it the foreign-key violation surfaces at commit time, after a 204 has already been written, and the client gets a 500 instead of a 409. `UserService.delete` deliberately does **not**: nothing foreign-keys onto `users`, so there is no violation to surface.
 - **`LAZY` associations plus `@EntityGraph` on the finders** is the pattern for avoiding N+1: `ProductRepository` on `category`; `RoleRepository` on `permissions`; `UserRepository` on `roles` — and on `{"roles", "roles.permissions"}` for `findByUsername`, which is the lookup Spring Security performs on *every* authenticated request, so a missing graph there costs one query per role and one per permission per request. `UserRepositoryTest` asserts the graphs with `Hibernate.isInitialized`, because a silently dropped `@EntityGraph` is a performance regression no functional test would catch.
 
@@ -313,6 +331,6 @@ gitignored and excluded from the Sonar scan via `sonar.exclusions`.
 1. **Commit after verified work; never push.** Once a change builds and the tests pass, stage the files belonging to that change and commit with a conventional-commit message (`feat:`, `fix:`, `test:`, `docs:`, `build:`, `refactor:`). Stage only paths that belong to the change — no `git add -A` when unrelated edits are present. **Never `git push` unless explicitly asked.** There is no remote configured; the branch is `master`.
 2. **`com.example.datamodel` and the `data-model-api` artifact id are Initializr placeholders.** Renaming touches every source file plus `pom.xml` — confirm first.
 3. **Verify Boot 4 APIs empirically instead of recalling Boot 3.** Inspect the jars (`javap`, or `zipfile` over the dependency classpath) before relying on a class, annotation or property. Several plausible guesses were wrong — the H2 console's missing `SecurityFilterChain` and the `-test` starter variants were both found this way.
-4. **Now present:** Spring Security (HTTP Basic + RBAC), a Testcontainers tier, a Vaadin Flow console in a second module, and a checked-in OpenAPI 3.1 document at `swagger/openapi.yaml`. **Still absent, and not to be added unprompted:** Actuator, any OpenAPI/Swagger **build dependency**, observability, and Flyway/Liquibase migrations. The spec was generated by adding springdoc temporarily and then removing it, so the reactor still has no Swagger dependency — read `swagger/README.md` before re-adding one, and note the committed spec can drift silently. Five of the six model screens are still unwritten — see **Vaadin console**.
+4. **Now present:** Spring Security (HTTP Basic + RBAC), a Testcontainers tier, a Vaadin Flow console in a second module, and a checked-in OpenAPI 3.1 document at `swagger/openapi.yaml`. **Still absent, and not to be added unprompted:** Actuator, any OpenAPI/Swagger **build dependency**, observability, and Flyway/Liquibase migrations. The spec was generated by adding springdoc temporarily and then removing it, so the reactor still has no Swagger dependency — read `swagger/README.md` before re-adding one, and note the committed spec can drift silently. Seven of the eight model screens are still unwritten — only `CategoryView` exists, so Product, Customer, Order, User, Role, Permission and Group all still need one; see **Vaadin console**.
 5. **Re-verify after changing the build.** `./mvnw clean verify` is the source of truth (it also enforces the 100% coverage gate) — don't report success without running it.
 6. **Keep this file true.** When a verified fact changes — test counts, tiers, local tooling, a dependency — update it in the same change, and delete superseded claims rather than leaving both. Editing this file is a self-modification and needs the user's explicit approval; if it is blocked, say so and ask rather than routing around it via another file.
