@@ -255,7 +255,7 @@ All responses are JSON. List endpoints return a Spring Data `PagedModel`:
 Paging and sorting use the standard query parameters: `page` (0-based), `size`, `sort=property,asc|desc`.
 
 The whole surface is also described by a checked-in **OpenAPI 3.1** document,
-[`swagger/openapi.yaml`](swagger/openapi.yaml): 13 paths, 31 operations, the HTTP Basic security
+[`swagger/openapi.yaml`](swagger/openapi.yaml): 18 paths, 41 operations, the HTTP Basic security
 scheme, and the error responses each operation can return. It is generated rather than hand-written,
 and the build carries **no** OpenAPI dependency — see [`swagger/README.md`](swagger/README.md) for how
 it was produced, what each part came from, and how to regenerate it.
