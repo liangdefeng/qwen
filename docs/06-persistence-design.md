@@ -93,11 +93,17 @@ catch a regression here, and the PostgreSQL tier repeats it against a real datab
 
 ### `isInitialized` proves nothing unless the persistence context is cleared
 
-`UserRepositoryTest` asserts its graphs with `Hibernate.isInitialized` — but it never clears the
-persistence context, so `findById` returns the very instance `save()` left behind, whose collection
-is already populated in memory. The assertion would pass even with the `@EntityGraph` deleted.
-`ProductRepositoryTest` does it properly: `entityManager.flush()` then `clear()` before reloading.
-**Any new graph assertion must clear first, or it is decoration.**
+An `isInitialized` assertion on an entity you just saved reads the collection **you populated in
+memory**, not one the database loaded. The finder returns the same managed instance `save()` left
+behind, so the assertion passes whether or not the `@EntityGraph` exists — it is decoration, not a
+test.
+
+`UserRepositoryTest` had exactly this bug: all three of its graph assertions passed with every
+`@EntityGraph` deleted from `UserRepository`. That was verified by deleting them and re-running, not
+reasoned about. Both it and `ProductRepositoryTest` now `entityManager.flush()` then `clear()` before
+reloading, and with the graphs removed all three assertions fail as they should.
+
+**Any new graph assertion must clear the persistence context first.**
 
 ### The one that matters most
 

@@ -17,9 +17,14 @@ import com.example.datamodel.permission.PermissionRepository;
 import com.example.datamodel.role.Role;
 import com.example.datamodel.role.RoleRepository;
 
+import jakarta.persistence.EntityManager;
+
 /**
  * Slice test for the {@code users} mapping: the timestamp callbacks, and the {@code @EntityGraph}
  * declarations that stop role and permission loading from turning into N+1 queries.
+ *
+ * <p>The graph tests seed through {@link #seedViewerDetached()} instead of reading straight back
+ * what they saved. That distinction is what decides whether they prove anything — see that method.
  */
 @DataJpaTest
 @ActiveProfiles("test")
@@ -35,6 +40,9 @@ class UserRepositoryTest {
 
 	@Autowired
 	private PermissionRepository permissions;
+
+	@Autowired
+	private EntityManager entityManager;
 
 	@Test
 	void refreshesUpdatedAtAndKeepsCreatedAt_whenUserIsModified() {
@@ -52,7 +60,7 @@ class UserRepositoryTest {
 
 	@Test
 	void findByUsernameInitialisesRolesAndTheirPermissionsInOneLoad() {
-		User saved = seedViewerWithReadPermission();
+		User saved = seedViewerDetached();
 
 		User found = this.users.findByUsername("viewer").orElseThrow();
 
@@ -82,7 +90,7 @@ class UserRepositoryTest {
 
 	@Test
 	void findAllInitialisesTheRoleCollection() {
-		seedViewerWithReadPermission();
+		seedViewerDetached();
 
 		Page<User> page = this.users.findAll(PageRequest.of(0, 10));
 
@@ -94,12 +102,27 @@ class UserRepositoryTest {
 
 	@Test
 	void findByIdInitialisesTheRoleCollection() {
-		User saved = seedViewerWithReadPermission();
+		User saved = seedViewerDetached();
 
 		User found = this.users.findById(saved.getId()).orElseThrow();
 
 		assertThat(Hibernate.isInitialized(found.getRoles())).isTrue();
 		assertThat(found.getRoles()).extracting(Role::getName).containsExactly("READER");
+	}
+
+	/**
+	 * Seeds a viewer holding one role with one permission, then detaches everything.
+	 *
+	 * <p>The clear is what makes the graph assertions meaningful. Without it the finders return the
+	 * very instances {@code save()} left in the persistence context, whose collections are already
+	 * populated in memory, so {@code Hibernate.isInitialized} reports true whether or not the
+	 * {@code @EntityGraph} exists — the assertion would pass with the graph deleted.
+	 */
+	private User seedViewerDetached() {
+		User saved = seedViewerWithReadPermission();
+		this.entityManager.flush();
+		this.entityManager.clear();
+		return saved;
 	}
 
 	private User seedViewerWithReadPermission() {
