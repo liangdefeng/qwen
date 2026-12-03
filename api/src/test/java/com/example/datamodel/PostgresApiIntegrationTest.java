@@ -40,8 +40,13 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.example.datamodel.category.Category;
 import com.example.datamodel.category.CategoryRepository;
+import com.example.datamodel.customer.Customer;
+import com.example.datamodel.customer.CustomerRepository;
 import com.example.datamodel.group.Group;
 import com.example.datamodel.group.GroupRepository;
+import com.example.datamodel.order.Order;
+import com.example.datamodel.order.OrderRepository;
+import com.example.datamodel.order.OrderStatus;
 import com.example.datamodel.permission.Permission;
 import com.example.datamodel.permission.PermissionRepository;
 import com.example.datamodel.product.Product;
@@ -68,7 +73,7 @@ import jakarta.persistence.EntityManager;
 @Testcontainers
 @Transactional
 @WithMockUser(username = "catalogue-tester", authorities = { "category:read", "category:write", "product:read",
-		"product:write", "user:read", "group:read" })
+		"product:write", "customer:read", "customer:write", "order:read", "order:write", "user:read", "group:read" })
 @EnabledIf(value = "isContainerRuntimeAvailable", disabledReason = "no container runtime reachable")
 class PostgresApiIntegrationTest {
 
@@ -88,6 +93,12 @@ class PostgresApiIntegrationTest {
 
 	@Autowired
 	private ProductRepository products;
+
+	@Autowired
+	private CustomerRepository customers;
+
+	@Autowired
+	private OrderRepository orders;
 
 	@Autowired
 	private PermissionRepository permissions;
@@ -176,6 +187,43 @@ class PostgresApiIntegrationTest {
 			.andExpect(jsonPath("$.categoryId").value(hardware.getId().intValue()))
 			.andExpect(jsonPath("$.categoryName").value("Hardware"))
 			.andExpect(jsonPath("$.createdAt").exists());
+	}
+
+	@Test
+	void shouldPersistAnOrderWithItsLinesAndSnapshotPrices_whenRunningOnPostgres() throws Exception {
+		Category hardware = this.categories.save(new Category("Hardware", null));
+		Product keyboard = new Product("Mechanical Keyboard", null, new BigDecimal("89.99"), 5, hardware);
+		keyboard.addSku("HW-0001");
+		this.products.save(keyboard);
+		Customer ada = this.customers.save(new Customer("Ada Lovelace", "ada@example.com", "London"));
+
+		this.mockMvc
+			.perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"customerId": %d, "items": [{"productId": %d, "quantity": 2}]}
+						""".formatted(ada.getId(), keyboard.getId())))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.status").value("PENDING"))
+			.andExpect(jsonPath("$.total").value(179.98));
+
+		// Round-trip the whole graph - orders -> order_items -> products -> categories - plus the
+		// @Enumerated(STRING) status column, which is the part most likely to be dialect-sensitive.
+		// Cleared first so this genuinely reads back from PostgreSQL rather than from the
+		// persistence context the request just populated.
+		this.entityManager.flush();
+		this.entityManager.clear();
+
+		Order reloaded = this.orders.findAll().iterator().next();
+		assertThat(reloaded.getStatus()).isEqualTo(OrderStatus.PENDING);
+		assertThat(reloaded.getCustomer().getEmail()).isEqualTo("ada@example.com");
+		assertThat(reloaded.getItems()).singleElement().satisfies(item -> {
+			assertThat(item.getProduct().getName()).isEqualTo("Mechanical Keyboard");
+			assertThat(item.getQuantity()).isEqualTo(2);
+			assertThat(item.getUnitPrice()).isEqualByComparingTo("89.99");
+			assertThat(item.lineTotal()).isEqualByComparingTo("179.98");
+		});
+		// Placing the order took two of the five; the decrement has to survive the round-trip.
+		assertThat(this.products.findById(keyboard.getId()).orElseThrow().getQuantityInStock()).isEqualTo(3);
 	}
 
 	@Test

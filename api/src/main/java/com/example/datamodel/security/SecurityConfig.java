@@ -60,6 +60,12 @@ public class SecurityConfig {
 				.hasAuthority("customer:read")
 				.requestMatchers("/api/customers/**")
 				.hasAuthority("customer:write")
+				// Only the two GET shapes are reads; /api/orders/{id}/status is a write and falls
+				// through to the catch-all below.
+				.requestMatchers(HttpMethod.GET, "/api/orders", "/api/orders/*")
+				.hasAuthority("order:read")
+				.requestMatchers("/api/orders/**")
+				.hasAuthority("order:write")
 				.requestMatchers(HttpMethod.GET, "/api/permissions", "/api/permissions/*")
 				.hasAuthority("permission:read")
 				.requestMatchers("/api/permissions/**")

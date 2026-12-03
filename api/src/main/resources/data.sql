@@ -41,6 +41,27 @@ insert into customers (name, email, shipping_address) values
     ('Grace Hopper', 'grace@example.com', '1 Mark Yard, New York'),
     ('Alan Turing',  'alan@example.com',  '3 Enigma Close, Manchester');
 
+-- Orders and their lines. The numeric customer_id and product_id below rest on the same
+-- insertion-order identity assumption the product rows make about categories (see the header):
+-- customers are 1 Ada, 2 Grace, 3 Alan; products are 1 Keyboard, 2 Monitor, 3 Dock, 4 IDE,
+-- 5 Database Server, 6 USB-C Cable, 7 Laptop Stand.
+--
+-- unit_price is a snapshot of the product's price and status is stored as the enum name. Note that
+-- seeding an order does NOT re-run the stock decrement that placing one through the API performs,
+-- so the quantity_in_stock figures above are taken as already current and these rows are history
+-- rather than an input to inventory.
+insert into orders (customer_id, status, created_at, updated_at) values
+    (1, 'PAID',    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (2, 'PENDING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (3, 'SHIPPED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+insert into order_items (order_id, product_id, quantity, unit_price) values
+    (1, 1, 2,  89.99),
+    (1, 6, 3,  19.99),
+    (2, 2, 1, 429.00),
+    (3, 7, 1,  45.00),
+    (3, 6, 2,  19.99);
+
 -- Access control seed data.
 --
 -- Permission names are the authority strings SecurityConfig matches requests against; the two lists
@@ -55,6 +76,8 @@ insert into permissions (name, description) values
     ('product:write',    'Create, update and delete products'),
     ('customer:read',    'List and fetch customers'),
     ('customer:write',   'Create, update and delete customers'),
+    ('order:read',       'List and fetch orders'),
+    ('order:write',      'Place orders, move them between states, and delete cancelled ones'),
     ('permission:read',  'List and fetch permissions'),
     ('permission:write', 'Create, update and delete permissions'),
     ('group:read',       'List and fetch groups'),
@@ -66,8 +89,8 @@ insert into permissions (name, description) values
 
 insert into roles (name, description) values
     ('ADMIN',            'Unrestricted access, including user and role administration'),
-    ('CATALOGUE_EDITOR', 'Maintains the catalogue and its customers, but cannot administer accounts'),
-    ('READER',           'Read-only access to the catalogue and its customers');
+    ('CATALOGUE_EDITOR', 'Maintains the catalogue, its customers and their orders, but cannot administer accounts'),
+    ('READER',           'Read-only access to the catalogue, its customers and their orders');
 
 insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r cross join permissions p where r.name = 'ADMIN';
@@ -75,12 +98,12 @@ insert into role_permissions (role_id, permission_id)
 insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r join permissions p
         on p.name in ('category:read', 'category:write', 'product:read', 'product:write',
-                      'customer:read', 'customer:write')
+                      'customer:read', 'customer:write', 'order:read', 'order:write')
     where r.name = 'CATALOGUE_EDITOR';
 
 insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r join permissions p
-        on p.name in ('category:read', 'product:read', 'customer:read')
+        on p.name in ('category:read', 'product:read', 'customer:read', 'order:read')
     where r.name = 'READER';
 
 -- Groups bundle roles. READER appears in all three and ADMIN in one, so the seed data exercises
