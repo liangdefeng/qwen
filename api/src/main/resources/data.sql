@@ -34,6 +34,13 @@ insert into product_skus (code, product_id) select 'SW-0002',    id from product
 insert into product_skus (code, product_id) select 'AC-0001',    id from products where name = 'USB-C Cable 2m';
 insert into product_skus (code, product_id) select 'AC-0002',    id from products where name = 'Laptop Stand';
 
+-- Customers, who orders are placed for. Email is the natural key, so these are distinct; two
+-- customers may share a name, which is why name is not the unique column.
+insert into customers (name, email, shipping_address) values
+    ('Ada Lovelace', 'ada@example.com',   '12 Analytical Way, London'),
+    ('Grace Hopper', 'grace@example.com', '1 Mark Yard, New York'),
+    ('Alan Turing',  'alan@example.com',  '3 Enigma Close, Manchester');
+
 -- Access control seed data.
 --
 -- Permission names are the authority strings SecurityConfig matches requests against; the two lists
@@ -46,6 +53,8 @@ insert into permissions (name, description) values
     ('category:write',   'Create, update and delete categories'),
     ('product:read',     'List and fetch products'),
     ('product:write',    'Create, update and delete products'),
+    ('customer:read',    'List and fetch customers'),
+    ('customer:write',   'Create, update and delete customers'),
     ('permission:read',  'List and fetch permissions'),
     ('permission:write', 'Create, update and delete permissions'),
     ('group:read',       'List and fetch groups'),
@@ -57,20 +66,21 @@ insert into permissions (name, description) values
 
 insert into roles (name, description) values
     ('ADMIN',            'Unrestricted access, including user and role administration'),
-    ('CATALOGUE_EDITOR', 'Maintains the catalogue but cannot administer accounts'),
-    ('READER',           'Read-only access to the catalogue');
+    ('CATALOGUE_EDITOR', 'Maintains the catalogue and its customers, but cannot administer accounts'),
+    ('READER',           'Read-only access to the catalogue and its customers');
 
 insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r cross join permissions p where r.name = 'ADMIN';
 
 insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r join permissions p
-        on p.name in ('category:read', 'category:write', 'product:read', 'product:write')
+        on p.name in ('category:read', 'category:write', 'product:read', 'product:write',
+                      'customer:read', 'customer:write')
     where r.name = 'CATALOGUE_EDITOR';
 
 insert into role_permissions (role_id, permission_id)
     select r.id, p.id from roles r join permissions p
-        on p.name in ('category:read', 'product:read')
+        on p.name in ('category:read', 'product:read', 'customer:read')
     where r.name = 'READER';
 
 -- Groups bundle roles. READER appears in all three and ADMIN in one, so the seed data exercises

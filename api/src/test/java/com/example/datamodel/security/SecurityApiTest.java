@@ -117,6 +117,24 @@ class SecurityApiTest {
 	}
 
 	@Test
+	void keepsCustomerWritesAwayFromReaders() throws Exception {
+		seedReader("viewer", true);
+
+		// READER carries customer:read but not customer:write. The GET rule has to win over the
+		// catch-all /api/customers/** rule, which is what its declaration order in SecurityConfig
+		// guarantees - first match wins.
+		this.mockMvc.perform(get("/api/customers").with(httpBasic("viewer", PASSWORD)))
+			.andExpect(status().isOk());
+		this.mockMvc
+			.perform(post("/api/customers").with(httpBasic("viewer", PASSWORD))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name": "Ada Lovelace", "email": "ada@example.com"}
+						"""))
+			.andExpect(status().isForbidden());
+	}
+
+	@Test
 	void keepsTheAdministrationEndpointsAwayFromNonAdministrators() throws Exception {
 		seedReader("viewer", true);
 
@@ -208,7 +226,7 @@ class SecurityApiTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.username").value("viewer"))
 			.andExpect(jsonPath("$.authorities").value(org.hamcrest.Matchers.containsInAnyOrder("ROLE_READER",
-					"category:read", "product:read",
+					"category:read", "product:read", "customer:read",
 					// Not one of ours: Spring Security 7 adds a FactorGrantedAuthority recording
 					// that password authentication succeeded. Harmless here, but it does mean the
 					// authenticated token carries one more authority than SecurityUser derived.
@@ -223,7 +241,8 @@ class SecurityApiTest {
 	}
 
 	private User seedReader(String username, boolean enabled) {
-		return seedUser(username, enabled, role("READER", "product:read", "category:read"));
+		// Mirrors the READER role in data.sql, which is read-only across the catalogue.
+		return seedUser(username, enabled, role("READER", "product:read", "category:read", "customer:read"));
 	}
 
 	private User seedUser(String username, boolean enabled, Role... grantedRoles) {
